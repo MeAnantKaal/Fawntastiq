@@ -83,10 +83,58 @@ sealed record Feed(string Repository, string PublicKey)
     public async Task Download(Release item, string path, IProgress<int> progress, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct); deadline.CancelAfter(TimeSpan.FromMinutes(15));
-        using var response = await Get(Root + "download/v" + item.Version + "/Fawntastiq-Portable.exe", deadline.Token);
+        string address = Root + "download/v" + item.Version + "/Fawntastiq-Portable.exe";
+        if (await Shared(item, address, path, progress, deadline.Token)) return;
+        using var response = await Get(address, deadline.Token);
         using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
         await item.Copy(input, path, progress, deadline.Token);
     }
+    // The download host has several servers, and their speeds differ many times over on some
+    // networks. Taking small pieces from all of them lets the fast ones do more of the work.
+    static async Task<bool> Shared(Release item, string address, string path, IProgress<int> progress, CancellationToken ct)
+    {
+        var servers = new List<HttpClient>();
+        try
+        {
+            Uri file;
+            using (var first = await Get(address, ct)) file = first.RequestMessage!.RequestUri!;
+            // Through a proxy there is only the proxy to connect to.
+            if (HttpClient.DefaultProxy.GetProxy(file) is { } proxy && proxy != file) return false;
+            var addresses = await Dns.GetHostAddressesAsync(file.Host, ct);
+            if (addresses.Length < 2) return false;
+            foreach (var ip in addresses.Take(8)) servers.Add(Pinned(ip));
+            return await item.Gather(servers.Select(s => Source(s, file)).ToArray(), path, progress, ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or IOException or SocketException or OperationCanceledException) { return false; }
+        finally { foreach (var server in servers) server.Dispose(); }
+    }
+    static HttpClient Pinned(IPAddress ip) => new(new SocketsHttpHandler
+    {
+        UseCookies = false, AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(3),
+        ConnectCallback = async (context, ct) =>
+        {
+            var socket = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try { await socket.ConnectAsync(ip, context.DnsEndPoint.Port, ct); return new NetworkStream(socket, ownsSocket: true); }
+            catch { socket.Dispose(); throw; }
+        }
+    }) { Timeout = Timeout.InfiniteTimeSpan };
+    static Func<long, byte[], CancellationToken, Task> Source(HttpClient server, Uri file) => async (at, piece, ct) =>
+    {
+        // Give up on silence, not on slowness.
+        using var quiet = CancellationTokenSource.CreateLinkedTokenSource(ct); quiet.CancelAfter(15000);
+        using var req = new HttpRequestMessage(HttpMethod.Get, file);
+        req.Headers.UserAgent.ParseAdd("Fawntastiq-Updater/1");
+        req.Headers.Range = new(at, at + piece.Length - 1);
+        using var response = await server.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, quiet.Token);
+        if (response.StatusCode != HttpStatusCode.PartialContent) throw new HttpRequestException("Partial download unavailable");
+        using var body = await response.Content.ReadAsStreamAsync(quiet.Token);
+        for (int got = 0; got < piece.Length;)
+        {
+            int count = await body.ReadAsync(piece.AsMemory(got), quiet.Token);
+            if (count == 0) throw new IOException();
+            got += count; quiet.CancelAfter(15000);
+        }
+    };
 }
 
 sealed record Release(string Repository, string Version, string Notes, long Size, string Sha256)
@@ -125,6 +173,52 @@ sealed record Release(string Repository, string Version, string Notes, long Size
         }
         if (bytes != Size || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(Sha256))) throw new CryptographicException();
         await file.FlushAsync(ct);
+    }
+    internal const int Piece = 1048576;
+    // Fills the file from several sources at once. A source that fails twice in a row is dropped
+    // and its piece goes back for another. False means the sources could not finish the job.
+    internal async Task<bool> Gather(Func<long, byte[], CancellationToken, Task>[] sources, string path, IProgress<int> progress, CancellationToken ct)
+    {
+        var pieces = new System.Collections.Concurrent.ConcurrentQueue<long>();
+        for (long at = 0; at < Size; at += Piece) pieces.Enqueue(at);
+        long done = 0; int last = -1; bool complete = false; var gate = new object();
+        try
+        {
+            using (var file = File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, FileOptions.Asynchronous))
+            {
+                async Task Work(Func<long, byte[], CancellationToken, Task> source)
+                {
+                    for (int failures = 0; failures < 2 && Interlocked.Read(ref done) < Size;)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (!pieces.TryDequeue(out long at)) { await Task.Delay(100, ct); continue; }
+                        try
+                        {
+                            var piece = new byte[Math.Min(Piece, Size - at)];
+                            await source(at, piece, ct);
+                            await RandomAccess.WriteAsync(file, piece, at, ct);
+                            failures = 0;
+                            lock (gate)
+                            {
+                                int percent = (int)(100 * Interlocked.Add(ref done, piece.Length) / Size);
+                                if (percent != last) { last = percent; progress.Report(percent); }
+                            }
+                        }
+                        catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or IOException or SocketException or OperationCanceledException)
+                        { pieces.Enqueue(at); failures++; }
+                    }
+                }
+                // Several connections to each: one alone is often held far below what the line can take.
+                await Task.WhenAll(Enumerable.Repeat(sources, 4).SelectMany(all => all).Select(Work).ToArray());
+            }
+            if (done != Size) return false;
+            ValidateFile(path);
+            return complete = true;
+        }
+        finally
+        {
+            if (!complete) try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
     public void ValidateFile(string path)
     {

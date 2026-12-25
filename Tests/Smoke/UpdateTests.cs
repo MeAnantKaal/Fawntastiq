@@ -20,6 +20,17 @@ static class UpdateTests
             Console.WriteLine("Verified signed version "+release.Version+" for "+release.Repository+" size "+release.Size);
             return true;
         }
+        // Times a real download of the published release.
+        if(args.Contains("--download")){
+            var live=JsonSerializer.Deserialize<Feed>(File.ReadAllBytes("ReleaseSettings.json"))!;
+            var latest=live.Latest(default).GetAwaiter().GetResult();
+            string target="obj/download-"+Guid.NewGuid().ToString("N");
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            live.Download(latest,target,new Progress<int>(),default).GetAwaiter().GetResult();
+            latest.ValidateFile(target); File.Delete(target);
+            Console.WriteLine($"Downloaded {latest.Size/1048576d:0.0} MB in {clock.Elapsed.TotalSeconds:0.0}s = {latest.Size/1048576d/clock.Elapsed.TotalSeconds:0.00} MB/s");
+            return true;
+        }
         if(!args.Contains("--updater"))return false;
         var path=Environment.ProcessPath!;
         if(!path.EndsWith("Smoke.exe",StringComparison.OrdinalIgnoreCase))throw new Exception("Use the test apphost");
@@ -45,6 +56,20 @@ static class UpdateTests
         void Copy(byte[] bytes,string file)=>item.Copy(new MemoryStream(bytes),file,new Progress<int>(),default).GetAwaiter().GetResult();
         try{Copy(data[..^1],temp+".short");throw new Exception("Truncated update accepted");}catch(CryptographicException){}finally{File.Delete(temp+".short");}
         Copy(data,temp);
+        // Pieces from several sources: one dead, one that fails now and then, one sound.
+        var big=new byte[Release.Piece*5+321];new Random(7).NextBytes(big);
+        var whole=releaseInfo with{Size=big.Length,Sha256=Convert.ToHexString(SHA256.HashData(big))};
+        Func<long,byte[],CancellationToken,Task> sound=async(at,piece,ct)=>{await Task.Delay(5,ct);Array.Copy(big,at,piece,0,piece.Length);};
+        Func<long,byte[],CancellationToken,Task> dead=(_,_,_)=>Task.FromException(new IOException("unreachable"));
+        int calls=0;
+        Func<long,byte[],CancellationToken,Task> patchy=(at,piece,ct)=>++calls%2==0?dead(at,piece,ct):sound(at,piece,ct);
+        string shared=path+"."+ticket+".shared";
+        if(!whole.Gather([dead,patchy,sound],shared,new Progress<int>(),default).GetAwaiter().GetResult())throw new Exception("Shared download unfinished");
+        if(!File.ReadAllBytes(shared).AsSpan().SequenceEqual(big))throw new Exception("Shared download contents");
+        File.Delete(shared);
+        if(whole.Gather([dead,dead],shared,new Progress<int>(),default).GetAwaiter().GetResult()||File.Exists(shared))throw new Exception("All sources dead");
+        try{whole.Gather([(_,_,_)=>Task.CompletedTask],shared,new Progress<int>(),default).GetAwaiter().GetResult();throw new Exception("Wrong pieces accepted");}catch(CryptographicException){}
+        if(File.Exists(shared))throw new Exception("Rejected download left behind");
         string test=path+"."+ticket+".dummy";
         File.WriteAllText(test,"original");
         try{Upgrade.Replace(test,temp,ticket,()=>Task.FromException(new IOException("startup failed"))).GetAwaiter().GetResult();throw new Exception("No rollback");}catch(IOException){}

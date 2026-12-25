@@ -12,5 +12,6 @@ Downloads: Fawntastiq-Setup.msi installs it for your account. Fawntastiq-Portabl
 - Trust or block recent PCs from the device list and Privacy.
 - Update checks work on more networks and show that they are checking.
 - Later rebuilds of 1.0.1 are now offered as updates too.
+- Updates download several times faster on slow routes to GitHub, and the update window is tidier.
 
 Use this version on both PCs. If you downloaded Fawntastiq before this build, install or download it once more; older copies cannot pick this one up by themselves.

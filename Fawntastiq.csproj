@@ -9,7 +9,7 @@
     <AssemblyName>Fawntastiq</AssemblyName>
     <Version Condition="'$(Version)' == ''">1.0.1</Version>
     <!-- Raise this for every published rebuild of the same version, so installed copies are offered it. -->
-    <BuildNumber>2</BuildNumber>
+    <BuildNumber>3</BuildNumber>
     <_Three>$(Version)</_Three>
     <_Three Condition="$(Version.Split('.').Length) == 2">$(Version).0</_Three>
     <FileVersion>$(_Three).$(BuildNumber)</FileVersion>
