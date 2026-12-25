@@ -1,0 +1,58 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Fawntastiq" Manufacturer="Fawntastiq" Version="$(var.AppVersion)"
+           UpgradeCode="C125E6F1-1EC9-4BFD-90D8-25EBA13B14ED" Scope="perUser" InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Fawntastiq is already installed." Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />
+    <Icon Id="AppIcon.exe" SourceFile="Fawntastiq.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.exe" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/MeAnantKaal/Fawntastiq" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Fawntastiq">
+          <Component Id="Main" Guid="70F8ADA5-226C-4D17-A44F-FDF68B43461E">
+            <File Id="Portable" Source="release/Fawntastiq.exe" KeyPath="no" />
+            <RegistryValue Root="HKCU" Key="Software\Fawntastiq" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+            <RemoveFolder Id="RemoveApp" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartShortcut" Guid="85438886-F941-4469-A647-254E904F63D4">
+        <Shortcut Id="Launch" Name="Fawntastiq" Target="[#Portable]" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.exe" />
+        <RegistryValue Root="HKCU" Key="Software\Fawntastiq" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <Feature Id="Complete" Title="Fawntastiq" Level="1">
+      <ComponentRef Id="Main" />
+      <ComponentRef Id="StartShortcut" />
+    </Feature>
+    <UI>
+      <TextStyle Id="Normal" FaceName="Segoe UI" Size="10" />
+      <TextStyle Id="Heading" FaceName="Segoe UI" Size="15" Bold="yes" Red="168" Green="65" Blue="29" />
+      <Property Id="DefaultUIFont" Value="Normal" />
+      <Dialog Id="ConfirmInstall" Width="340" Height="174" Title="Fawntastiq Setup">
+        <Control Id="Title" Type="Text" X="18" Y="14" Width="304" Height="30" Text="{&amp;Heading}Install Fawntastiq [ProductVersion]" />
+        <Control Id="Description" Type="Text" X="18" Y="51" Width="304" Height="60" Text="Close Fawntastiq before continuing. Setup installs the app for your Windows account and adds a Start menu shortcut. Your devices and settings stay in place." />
+        <Control Id="Cancel" Type="PushButton" X="144" Y="130" Width="82" Height="26" Cancel="yes" Text="Cancel">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+        <Control Id="Install" Type="PushButton" X="238" Y="130" Width="82" Height="26" Default="yes" Text="Install">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+      <Dialog Id="FinishInstall" Width="340" Height="136" Title="Fawntastiq Setup">
+        <Control Id="Title" Type="Text" X="18" Y="14" Width="304" Height="30" Text="{&amp;Heading}Fawntastiq is ready" />
+        <Control Id="Info" Type="Text" X="18" Y="48" Width="304" Height="32" Text="Open Fawntastiq from the Start menu." />
+        <Control Id="Done" Type="PushButton" X="238" Y="92" Width="82" Height="26" Default="yes" Cancel="yes" Text="Finish">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+      <InstallUISequence>
+        <Show Dialog="ConfirmInstall" Before="ExecuteAction" Condition="NOT Installed AND NOT REMOVE" />
+        <Show Dialog="FinishInstall" OnExit="success" Condition="NOT REMOVE" />
+      </InstallUISequence>
+    </UI>
+  </Package>
+</Wix>

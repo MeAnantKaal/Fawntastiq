@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fawn states</title>
+<style>
+  :root { --bg:#FFF9F0; --card:#F9E7D4; --ink:#48261D; --soft:#80594B; --accent:#AC411D; --onaccent:#fff; }
+  :root.dark { --bg:#261B1B; --card:#402C29; --ink:#FFF0DF; --soft:#D3B5A4; --accent:#F0915F; --onaccent:#2A1712; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.4 "Fredoka","Segoe UI",sans-serif; }
+  main { max-width:1240px; margin:auto; padding:20px; }
+  header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  h1 { font-size:22px; margin:0; } header p { margin:0 auto 0 0; color:var(--soft); flex:1 1 300px; }
+  h2 { font-size:18px; margin:26px 0 12px; }
+  button { font:inherit; font-weight:600; border:0; border-radius:99px; padding:8px 18px; background:var(--accent); color:var(--onaccent); cursor:pointer; }
+  :focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:14px; }
+  .card { display:flex; flex-direction:column; padding:12px 14px 14px; border-radius:16px; background:var(--card); color:inherit; text-align:left; font-weight:400; overflow:hidden; }
+  .card canvas { width:calc(100% + 28px); margin:-12px -14px 6px; aspect-ratio:1; display:block; }
+  .card b { display:flex; gap:8px; align-items:baseline; font-size:16px; line-height:1.25; }
+  .num { flex:none; min-width:26px; padding:1px 6px; border-radius:99px; background:var(--accent); color:var(--onaccent); font-size:14px; text-align:center; }
+  .card>span { color:var(--soft); margin-top:4px; }
+  dialog { border:0; border-radius:20px; padding:18px; width:min(780px,calc(100vw - 24px)); max-height:calc(100dvh - 24px); background:var(--card); color:var(--ink); }
+  dialog::backdrop { background:#1a0f0dA0; }
+  .large { display:grid; grid-template-columns:minmax(0,1fr) 170px; gap:18px; align-items:end; }
+  #big { width:100%; max-height:calc(100dvh - 90px); aspect-ratio:1; object-fit:contain; cursor:grab; touch-action:none; border-radius:12px; } #big:active { cursor:grabbing; }
+  .side { display:flex; flex-direction:column; gap:10px; align-self:stretch; } .side h3 { margin:0; font-size:19px; line-height:1.25; } .side p { margin:0; color:var(--soft); }
+  #small { width:120px; height:120px; margin-top:auto; } .row { display:flex; gap:8px; } .row button { flex:1; padding:8px; }
+  @media (max-width:620px) { .large { grid-template-columns:1fr; } #small { margin:0; } }
+</style>
+<main>
+  <header><h1>Fawn states</h1><p>Click a card to see it large. Drag there to rotate, click to replay.</p><button id="pause">Pause</button><button id="theme">Dark theme</button></header>
+  <div id="note" role="status">Building the fawn. This takes a few seconds.</div>
+  <div id="groups"></div>
+</main>
+<dialog id="view" aria-labelledby="title"><div class="large">
+  <canvas id="big" aria-label="Large view, drag to rotate"></canvas>
+  <div class="side"><h3 id="title"></h3><p id="text"></p><canvas id="small"></canvas><p>120 pixels, as in the app</p>
+    <button id="replay">Replay</button><div class="row"><button id="prev">Previous</button><button id="next">Next</button></div><button id="close">Close</button></div>
+</div></dialog>
+<script type="module">
+let THREE;
+const $ = id => document.getElementById(id);
+try { THREE = await import("https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"); }
+catch (e) { $("note").textContent = "three.js could not be loaded. This page needs an internet connection."; throw e; }
+await new Promise(r => setTimeout(r,60)); // let the page paint before the sculpting starts
+THREE.ColorManagement.enabled = false;
+const HEAD = .93; // head size relative to the sculpt
+const V = (x,y,z) => new THREE.Vector3(x,y,z);
+const { sqrt, abs, min, max, exp, sin, cos, PI, floor, hypot } = Math;
+const clamp = (x,a=0,b=1) => min(b,max(a,x));
+const smooth = (a,b,x) => { x = clamp((x-a)/(b-a)); return x*x*(3-2*x); };
+
+/* ------------------------------------------------------------------ skeleton
+   Bind pose is a plain stand: x = the fawn's left, y = up, z = forward, floor at y = 0. */
+const SHORTEN = .13, LEG0 = .10, LEG1 = .54; // how much leg length is taken out, and the zone it comes from
+const squeeze = y => { const v=clamp(y-LEG0,0,LEG1); return y-SHORTEN*(v/LEG1-sin(2*PI*v/LEG1)/(2*PI)); };
+const squeezeRate = y => { const v=clamp(y-LEG0,0,LEG1); return 1-SHORTEN/LEG1*(1-cos(2*PI*v/LEG1)); };
+const bones = [], bone = {}, bindAt = {};
+function joint(name, parent, x, y, z) {
+  const b = new THREE.Bone(); b.name = name; b.userData.i = bones.length;
+  bindAt[name] = V(x,squeeze(y),z);
+  b.position.copy(bindAt[name]); if (parent) { b.position.sub(bindAt[parent]); bone[parent].add(b); }
+  b.userData.rest = b.position.clone(); bones.push(b); bone[name] = b;
+}
+joint("root",null,0,0,0);
+joint("body","root",0,.74,-.08);
+joint("pelvis","body",0,.74,-.2);
+joint("chest","body",0,.78,.04);
+joint("neck","chest",0,.92,.17);
+joint("head","neck",0,1.2,.29);
+joint("tail","pelvis",0,.86,-.50); joint("tail2","tail",0,.97,-.77); joint("tail3","tail2",0,1.20,-.86);
+const legs = [];
+for (const [side,s] of [["L",1],["R",-1]]) {
+  joint("ear"+side,"head",.33*s,1.68,.27);
+  joint("fUp"+side,"chest",.15*s,.64,.18);  joint("fLo"+side,"fUp"+side,.15*s,.38,.20);  joint("fHoof"+side,"fLo"+side,.15*s,.14,.19);
+  joint("hUp"+side,"pelvis",.16*s,.64,-.34); joint("hLo"+side,"hUp"+side,.16*s,.38,-.39); joint("hHoof"+side,"hLo"+side,.16*s,.14,-.36);
+  legs.push({ k:"f", side, s, body:"chest" }, { k:"h", side, s, body:"pelvis" });
+}
+
+/* ------------------------------------------------------------------ sculpt
+   One signed distance field. Every volume belongs to a bone and melts into its neighbours. */
+const H = V(0,1.46,.36);
+const ell = (cx,cy,cz,rx,ry,rz) => (x,y,z) => {
+  x-=cx; y-=cy; z-=cz;
+  const k0 = hypot(x/rx,y/ry,z/rz), k1 = hypot(x/rx/rx,y/ry/ry,z/rz/rz);
+  return k1 < 1e-6 ? -min(rx,ry,rz) : k0*(k0-1)/k1;
+};
+const cone = (a,b,ra,rb) => { // capsule whose radius changes along its length
+  const dx=b[0]-a[0], dy=b[1]-a[1], dz=b[2]-a[2], l=dx*dx+dy*dy+dz*dz;
+  return (x,y,z) => { x-=a[0]; y-=a[1]; z-=a[2]; const t=clamp((x*dx+y*dy+z*dz)/l);
+    return hypot(x-dx*t,y-dy*t,z-dz*t)-(ra+(rb-ra)*t); };
+};
+const smin = (a,b,k) => { const h = max(k-abs(a-b),0)/k; return min(a,b)-h*h*k*.25; };
+const earLong = V(.80,.56,-.20).normalize();
+const earFront = V(.42,-.02,1); earFront.addScaledVector(earLong,-earFront.dot(earLong)).normalize();
+const earSide = new THREE.Vector3().crossVectors(earLong,earFront);
+const earAt = V(.33,1.68,.27).addScaledVector(earLong,.25);
+const earLen = .325, earWide = .200;
+const earOuter = ell(0,0,0,earWide,earLen,.085), earScoop = ell(0,.03,.10,earWide*.80,earLen*.80,.10);
+const ear = (x,y,z) => {
+  x-=earAt.x; y-=earAt.y; z-=earAt.z;
+  const l=x*earLong.x+y*earLong.y+z*earLong.z, f=x*earFront.x+y*earFront.y+z*earFront.z;
+  const a=(x*earSide.x+y*earSide.y+z*earSide.z)/(1-.17*clamp(l/earLen,-1,1)); // narrows to the tip
+  return -smin(-earOuter(a,l,f), earScoop(a,l,f), .05);
+};
+const mirror = f => (x,y,z) => f(abs(x),y,z);
+const flat = f => (x,y,z) => { const d=f(x,y,z); return -smin(-d, y-.004, .03); }; // level sole
+const antler = [[[.13,1.80,.31],[.17,1.95,.285],.058,.056],[[.17,1.95,.285],[.265,2.07,.26],.056,.053],[[.165,1.94,.285],[.10,2.05,.31],.052,.049]];
+const roundOff = keys => Array.from({length:14},(_,i) => { // a smooth path through [x, y, z, radius] keys
+  const u=i/13*(keys.length-1), k=min(floor(u),keys.length-2), f=u-k, q=j=>keys[clamp(j,0,keys.length-1)];
+  return [0,1,2,3].map(c => { const a=q(k-1)[c], b=q(k)[c], d=q(k+1)[c], e=q(k+2)[c]; return .5*(2*b+(d-a)*f+(2*a-5*b+4*d-e)*f*f+(3*b-a-3*d+e)*f*f*f); }); });
+const tailUp = roundOff([[0,.83,-.42,.085],[0,.86,-.62,.115],[0,.98,-.79,.165],[0,1.18,-.86,.190],[0,1.37,-.83,.140],[0,1.50,-.72,.035]]);
+const parts = [ // [bone, field, blend width]
+  ["pelvis", ell(0,.72,-.26,.290,.275,.30), .1],
+  ["chest", ell(0,.75,.07,.285,.280,.280), .22],
+  ["neck", cone([0,.90,.14],[0,1.20,.29],.20,.19), .16],
+  ["head", ell(H.x,H.y+.03,H.z-.02,.455,.415,.43), .12],
+  ["head", mirror(ell(.19,H.y-.13,H.z+.10,.25,.23,.25)), .14],
+  ["head", cone([0,H.y-.12,H.z+.26],[0,H.y-.135,H.z+.455],.225,.140), .14],
+  ["head", ell(0,H.y-.062,H.z+.578,.056,.042,.042), .025],
+  ...antler.map(a => ["head", mirror(cone(...a)), .035]),
+  ...tailUp.slice(1).map((b,i) => [i<5?"tail":i<9?"tail2":"tail3", cone(tailUp[i].slice(0,3),b.slice(0,3),tailUp[i][3],b[3]), i<2?.09:.035]),
+];
+for (const l of legs) {
+  const s=l.s, on=f => (x,y,z) => f(x*s,y,z);
+  if (l.k==="f") parts.push(["fUp"+l.side,on(cone([.145,.64,.17],[.15,.38,.20],.132,.102)),.11],["fLo"+l.side,on(cone([.15,.38,.20],[.15,.14,.19],.102,.092)),.04],["fHoof"+l.side,on(flat(cone([.15,.13,.19],[.15,.062,.205],.092,.106))),.03]);
+  else parts.push(["hUp"+l.side,on(cone([.145,.65,-.31],[.16,.38,-.39],.185,.106)),.09],["hLo"+l.side,on(cone([.16,.38,-.39],[.16,.14,-.36],.106,.092)),.04],["hHoof"+l.side,on(flat(cone([.16,.13,-.36],[.16,.062,-.345],.092,.106))),.03]);
+  if (l.k==="f") parts.push(["ear"+l.side,on(ear),.05]);
+}
+const blend = parts => (x,y,z) => { let d=9; for (const p of parts) d=smin(d,p[1](x,y,z),p[2]); return d; };
+const slope = field => (x,y,z,out,e=.004) => { return out.set(field(x+e,y,z)-field(x-e,y,z),field(x,y+e,z)-field(x,y-e,z),field(x,y,z+e)-field(x,y,z-e)).normalize(); };
+
+const headParts = parts.filter(p => p[0]==="head"||p[0].startsWith("ear"));
+// Asleep the body is its own sculpt: a round curl with the tail brought around the front.
+// Viewed from the front (z), the back is on the left and the head rests at the right.
+const tailKeys = [[-.52,.19,.18,.10],[-.32,.165,.44,.15],[-.03,.185,.575,.185],[.27,.205,.54,.20],[.50,.27,.37,.17],[.62,.40,.18,.105],[.62,.55,.06,.03]];
+const tailCurl = roundOff(tailKeys);
+const floorCut = f => (x,y,z) => -smin(-f(x,y,z), y-.004, .06);
+const curlParts = [
+  ["root", floorCut(ell(-.14,.42,-.10,.58,.46,.47)), .1],
+  ["root", floorCut(ell(-.36,.29,.10,.32,.29,.30)), .16],
+  ["root", cone([.10,.42,-.16],[.20,.62,.02],.27,.20), .16],
+  ...tailCurl.slice(1).map((b,i) => ["root", floorCut(cone(tailCurl[i].slice(0,3),b.slice(0,3),tailCurl[i][3],b[3])), i<2?.09:.035]),
+];
+
+function sculpt(parts, lo, cells, short=true) {
+  const field=blend(parts), grad=slope(field); // surface nets, then every vertex is pulled exactly onto the surface
+  const h=.022, B=6, n=cells.map(v=>v*B+1);
+  const [nx,ny,nz]=n, g=new Float32Array(nx*ny*nz), at=(i,j,k)=>i+nx*(j+ny*k);
+  for (let K=0;K<nz;K+=B) for (let J=0;J<ny;J+=B) for (let I=0;I<nx;I+=B) {
+    const m=B/2, d=field(lo[0]+(I+m)*h,lo[1]+(J+m)*h,lo[2]+(K+m)*h), skip=abs(d)>B*h*1.5;
+    for (let k=K;k<min(K+B,nz);k++) for (let j=J;j<min(J+B,ny);j++) for (let i=I;i<min(I+B,nx);i++)
+      g[at(i,j,k)] = skip ? d : field(lo[0]+i*h,lo[1]+j*h,lo[2]+k*h);
+  }
+  const id=new Int32Array(g.length).fill(-1), pos=[], nor=[], q=V(0,0,0), idx=[], v=new Array(8);
+  const edges=[[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]];
+  for (let k=0;k<nz-1;k++) for (let j=0;j<ny-1;j++) for (let i=0;i<nx-1;i++) {
+    let neg=0; for (let c=0;c<8;c++) { v[c]=g[at(i+(c&1),j+(c>>1&1),k+(c>>2))]; if (v[c]<0) neg++; }
+    if (!neg||neg===8) continue;
+    let x=0,y=0,z=0,c=0;
+    for (const [a,b] of edges) if ((v[a]<0)!==(v[b]<0)) { const t=v[a]/(v[a]-v[b]);
+      x+=(a&1)+((b&1)-(a&1))*t; y+=(a>>1&1)+((b>>1&1)-(a>>1&1))*t; z+=(a>>2)+((b>>2)-(a>>2))*t; c++; }
+    x=lo[0]+(i+x/c)*h; y=lo[1]+(j+y/c)*h; z=lo[2]+(k+z/c)*h;
+    for (let s=0;s<3;s++) { grad(x,y,z,q); const d=clamp(field(x,y,z),-h,h)*.9; x-=q.x*d; y-=q.y*d; z-=q.z*d; }
+    grad(x,y,z,q,.024); id[at(i,j,k)]=pos.length/3; pos.push(x,y,z); nor.push(q.x,q.y,q.z);
+  }
+  const step=[1,nx,nx*ny];
+  for (let k=1;k<nz-1;k++) for (let j=1;j<ny-1;j++) for (let i=1;i<nx-1;i++) { const o=at(i,j,k), a=g[o]<0;
+    for (let e=0;e<3;e++) { if (a===(g[o+step[e]]<0)) continue;
+      const u=step[(e+1)%3], w=step[(e+2)%3], p=id[o-u-w], r=id[o-w], s=id[o], t=id[o-u];
+      if (a) idx.push(p,r,s,p,s,t); else idx.push(p,s,r,p,t,s); } }
+  // skin weights: whichever volumes a point lies closest to, fading across the joints
+  const N=pos.length/3, si=new Uint16Array(N*4), sw=new Float32Array(N*4), dist=new Float64Array(bones.length);
+  for (let i=0;i<N;i++) {
+    dist.fill(9); let best=9;
+    for (const p of parts) { const b=bone[p[0]].userData.i, d=p[1](pos[i*3],pos[i*3+1],pos[i*3+2]); dist[b]=min(dist[b],d); best=min(best,d); }
+    const w=[...dist].map((d,b)=>[exp(-(d-best)/.04),b]).sort((a,b)=>b[0]-a[0]).slice(0,4), sum=w.reduce((a,b)=>a+b[0],0);
+    w.forEach((e,c)=>{ sw[i*4+c]=e[0]/sum; si[i*4+c]=e[1]; });
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute("spot",new THREE.Float32BufferAttribute(pos.slice(),3));
+  if (short) for (let i=0;i<N;i++) { const y=pos[i*3+1]; pos[i*3+1]=squeeze(y); nor[i*3+1]/=squeezeRate(y); const l=hypot(nor[i*3],nor[i*3+1],nor[i*3+2]); for (let c=0;c<3;c++) nor[i*3+c]/=l; }
+  geo.setAttribute("position",new THREE.Float32BufferAttribute(pos,3));
+  geo.setAttribute("normal",new THREE.Float32BufferAttribute(nor,3));
+  geo.setAttribute("skinIndex",new THREE.BufferAttribute(si,4));
+  geo.setAttribute("skinWeight",new THREE.BufferAttribute(sw,4));
+  geo.setIndex(idx); return geo;
+}
+
+/* ------------------------------------------------------------------ paint
+   Markings are evaluated per pixel at the unposed surface point, so they are part of the skin
+   itself: crisp at any zoom, and nothing is stacked on the surface to flicker or float. */
+const wholeField = blend(parts), curlField = blend(curlParts);
+function snap(p, field=wholeField) { const grad=slope(field); const n=V(0,0,0); for (let i=0;i<30;i++) { grad(p.x,p.y,p.z,n); p.addScaledVector(n,-field(p.x,p.y,p.z)*.8); } return p; }
+const eyeOut = V(.66,.04,.75).normalize(), eyeAt = snap(V(.345,H.y-.075,H.z+.35)), blushAt = snap(V(.375,H.y-.250,H.z+.32));
+const eyeRight = new THREE.Vector3().crossVectors(V(0,1,0),eyeOut).normalize(), eyeUp = new THREE.Vector3().crossVectors(eyeOut,eyeRight);
+const spotList = [ // x, y, z, radius (both sides unless on the midline)
+  [.10,H.y+.40,H.z+.16,.050],[.235,H.y+.33,H.z+.17,.043],[0,H.y+.30,H.z+.33,.040],
+  [.13,.98,-.16,.052],[.22,.86,-.31,.050],[.10,.95,-.40,.042],[.235,.84,-.09,.042],
+].map(([x,y,z,r]) => { const p=snap(V(x,y,z)); return new THREE.Vector4(p.x,p.y,p.z,r); });
+const curlSpots = [ // the back's spots, following the outer curve of the curl
+  [-.47,.62,.20,.060],[-.60,.47,.18,.055],[-.30,.66,.27,.055],[-.44,.44,.36,.056],[-.30,.80,.0,.052],
+  [-.62,.55,-.15,.055],[-.42,.72,-.22,.055],[-.50,.48,-.42,.055],[-.22,.72,-.42,.058],[-.14,.52,-.58,.055],
+].map(([x,y,z,r]) => { const p=snap(V(x,y,z),curlField); return new THREE.Vector4(p.x,p.y,p.z,r); });
+const vec = a => `vec3(${a.map(v=>v.toFixed(4)).join()})`, v3 = p => vec([p.x,p.y,p.z]);
+const along = path => path.slice(1).map((b,i) => { const a=path[i]; // distance t to a tail's surface
+  return `{ vec3 q=p-${vec(a.slice(0,3))}, b=${vec(b.slice(0,3).map((v,k)=>v-a[k]))}; float k=clamp(dot(q,b)/dot(b,b),0.,1.); t=min(t,length(q-b*k)-mix(${a[3].toFixed(3)},${b[3].toFixed(3)},k)); }`; }).join(" ");
+const paint = `
+  uniform float uOpen, uArc, uSmile, uMood; uniform vec4 uSpot[${spotList.length}];
+  float cover(float f){ float w=max(fwidth(f),1e-5)*.75; return smoothstep(w,-w,f); }
+  float el(vec3 p, vec3 c, vec3 r){ return (length((p-c)/r)-1.)*min(r.x,min(r.y,r.z)); }
+  float cap(vec3 p, vec3 a, vec3 b, float r){ p-=a; b-=a; return length(p-b*clamp(dot(p,b)/dot(b,b),0.,1.))-r; }
+  float sm(float a,float b,float k){ float h=max(k-abs(a-b),0.)/k; return min(a,b)-h*h*k*.25; }
+  const vec3 COAT=vec3(.929,.443,.227), CREAM=vec3(1.,.980,.925), COCOA=vec3(.475,.192,.086), RUST=vec3(.643,.239,.086), EYE=vec3(.353,.133,.063);
+  vec3 paint(vec3 p, out float ink){
+    ink=0.; vec3 c=COAT, m=vec3(abs(p.x),p.yz), h=m-${v3(H)};
+    // chest and belly
+    float f=sm(el(m,vec3(0.,.86,.42),vec3(.185,.36,.27)), el(m,vec3(0.,.44,-.06),vec3(.17,.14,.36)), .12);
+    c=mix(c,CREAM,cover(f));
+    // cheeks around the eyes, chin and lower muzzle; a coat stripe runs down to the nose
+    float face=sm(el(h,vec3(.340,-.13,.25),vec3(.268,.292,.28)), el(h,vec3(0.,-.31,.36),vec3(.27,.22,.42)), .06);
+    face=-sm(-face, h.x-.045-.12*smoothstep(-.08,.22,h.y), .05);
+    face=sm(face, max(el(h,vec3(0.,-.30,.42),vec3(.30,.215,.36)), -h.z), .04);
+    c=mix(c,CREAM,cover(face));
+    // spots
+    for(int i=0;i<${spotList.length};i++){ vec3 d=m-uSpot[i].xyz; c=mix(c,CREAM,cover(length(d)-uSpot[i].w)); }
+    // inner ears
+    vec3 e=m-${v3(earAt)}; float l=dot(e,${v3(earLong)}), fr=dot(e,${v3(earFront)}), a=dot(e,${v3(earSide)})/(1.-.17*clamp(l/${earLen},-1.,1.));
+    float inner=(length(vec2(a/${(earWide*.70).toFixed(4)},(l-.03)/${(earLen*.72).toFixed(4)}))-1.)*.12;
+    c=mix(c,CREAM,cover(max(inner,-fr-.02))*step(.0,.4-abs(fr)));
+    // tail
+    float t=9.; if(p.z<-.40&&p.y>.90){ ${along(tailUp)} }
+    float tuft=abs(fract(atan(p.x,p.z+.85)*.9549+.25)-.5)*.30; // six pointed tufts around the tail
+    float tw=length(fwidth(p))*.75+1e-5; c=mix(c,CREAM,smoothstep(tw,-tw,max(t-.03,1.02+tuft-p.y)));
+    // hooves
+    c=mix(c,COCOA,cover(p.y-.125));
+    // antlers
+    float an=9.; ${antler.map(([a,b,r,s])=>`an=min(an,cap(m,${vec(a)},${vec(b)},${(max(r,s)+.022).toFixed(4)}));`).join(" ")}
+    c=mix(c,RUST,cover(an));
+    // nose and a small smile
+    float nose=el(h,vec3(0.,-.062,.570),vec3(.068,.052,.068)); c=mix(c,EYE,cover(nose));
+    c=mix(c,vec3(.80,.52,.42),cover(max(el(vec3(p.x,h.yz),vec3(-.012,-.036,.60),vec3(.024,.011,.06)),.50-h.z)));
+    float mx=min(h.x,.040), my=h.y+.172, mouth=length(vec2(h.x-mx,(my-mx*mx*13.*uMood+.012*(uMood-1.))*.9))-.0072;
+    if(uSmile>.5){ // a little open grin
+      float grin=max(length(vec2(h.x,(my-.018)*.85))-.044,my-.018-h.x*h.x*4.);
+      c=mix(c,EYE,cover(max(grin,.38-h.z))); c=mix(c,vec3(.957,.545,.478),cover(max(max(grin+.008,length(vec2(h.x,(my+.034)))-.026),.38-h.z)));
+    } else c=mix(c,COCOA,cover(max(mouth,.38-h.z)));
+    // rosy cheeks, the one soft edge in the paint
+    vec3 bl=m-${v3(blushAt)}; vec2 bu=vec2(dot(bl,${v3(eyeRight)}),dot(bl,${v3(eyeUp)}));
+    c=mix(c,vec3(.984,.655,.560),.78*(1.-smoothstep(.62,1.,length(bu/vec2(.090,.058))))*step(length(bl),.16));
+    // eyes
+    vec3 d=m-${v3(eyeAt)}; vec2 u=vec2(dot(d,${v3(eyeRight)}),dot(d,${v3(eyeUp)})); float near=abs(dot(d,${v3(eyeOut)}))-.16;
+    if(near<.0){
+      float side=sign(p.x);
+      if(uOpen>.14){
+        vec2 q=vec2(u.x,u.y/uOpen);
+        float eye=(length(q/vec2(.126,.143))-1.)*.12;
+        c=mix(c,EYE,cover(eye*uOpen));
+        c=mix(c,vec3(.655,.310,.150),cover(max(eye+.016,(.104-length((q-vec2(0.,.030))/vec2(1.12,1.)))) *uOpen)); // warm light pooling at the bottom
+        c=mix(c,vec3(1.),cover((length((q-vec2(.034*side,.056))/vec2(.044,.048))-1.)*.04*uOpen));
+        c=mix(c,vec3(1.),cover((length((q-vec2(-.050*side,-.030))/vec2(.021,.023))-1.)*.02*uOpen));
+        c=mix(c,vec3(1.),cover((length((q-vec2(.040*side,-.068))/vec2(.011,.012))-1.)*.011*uOpen));
+      } else {
+        float x=clamp(u.x,-.096,.096), y=uArc*(.040-x*x*9.); vec2 g=vec2(1.,-uArc*18.*x);
+        float line=length(vec2(u.x-x,(u.y-y)/length(g)))-.0155; c=mix(c,EYE,cover(line));
+      }
+    }
+    return c;
+  }`;
+const paintCurl = `
+  uniform vec4 uCurl[${curlSpots.length}];
+  vec3 paintCurl(vec3 p){
+    vec3 c=COAT;
+    for(int i=0;i<${curlSpots.length};i++) c=mix(c,CREAM,cover(length(p-uCurl[i].xyz)-uCurl[i].w));
+    float t=9.; ${along(tailCurl)}
+    float tuft=abs(fract(p.y*5.+.12)-.5)*.42; // the cream tip starts in pointed tufts
+    c=mix(c,CREAM,cover(max(t-.03,-.02+tuft-p.x)));
+    return c;
+  }`;
+const paintProps = `
+  const vec3 AMBER=vec3(.949,.690,.267), PALE=vec3(1.,.890,.761), CORAL=vec3(.910,.420,.330);
+  vec3 paintGift(vec3 p){ float f=min(abs(p.x),abs(p.z))-.042; return mix(AMBER,RUST,max(cover(f),cover(.408-p.y))); }
+  vec3 paintMail(vec3 p){ vec3 c=mix(CREAM,vec3(.79,.52,.38),cover((abs(p.y+.02-.74*abs(p.x))-.011)*.8)*step(abs(p.x),.215));
+    return mix(c,CORAL,cover(length(p.xy-vec2(0.,-.012))-.048)); }
+  vec3 paintLock(vec3 p){ vec3 c=mix(AMBER,COCOA,cover(.302-p.y)); vec2 q=p.xy-vec2(0.,.185);
+    return mix(c,COCOA,cover(min(length(q)-.036,max(abs(q.x)-.016,abs(q.y+.045)-.045)))*step(.02,abs(p.z))); }
+  vec3 paintScreen(vec3 p){ vec2 q=abs(p.xy-vec2(0.,.44))-vec2(.285,.165); float s=max(q.x,q.y); vec3 c=mix(COCOA,PALE,cover(s)*step(.0,p.z));
+    c=mix(c,COAT,cover(max(s,.545-p.y))*step(.0,p.z)); vec2 k=p.xy-vec2(.02,.43); // a mouse pointer
+    return mix(c,EYE,cover(max(max(-k.x-.05,k.x+k.y-.045),-k.y-.075+(-k.x-.05)*-.55))*step(.0,p.z)); }`;
+
+const lightTone = `
+  vec3 shadow(vec3 c){ // the single darker tone of each flat colour
+    float sat=c.r-c.b; return c*mix(vec3(.965,.875,.80),vec3(.90,.80,.74),smoothstep(.15,.5,sat)); }`;
+const vertex = `
+  #include <common>
+  #include <skinning_pars_vertex>
+  uniform float uInk, uBreath; attribute vec3 spot; varying vec3 vP, vN;
+  void main(){
+    #include <beginnormal_vertex>
+    #include <skinbase_vertex>
+    #include <skinnormal_vertex>
+    #include <begin_vertex>
+    vP=spot;
+    transformed+=normal*uBreath*(1.-smoothstep(.5,1.1,length((spot-BREATH_AT)/BREATH_SIZE)));
+    #include <skinning_vertex>
+    vec4 w=modelMatrix*vec4(transformed,1.);
+    vec4 mv=viewMatrix*w; vN=normalize(mat3(viewMatrix*modelMatrix)*objectNormal);
+    gl_Position=projectionMatrix*mv;
+    #ifdef INK
+      vec2 o=vN.xy/max(length(vN.xy),.25); gl_Position.xy+=o*uInk*gl_Position.w; gl_Position.z+=.0006*gl_Position.w;
+    #endif
+  }`;
+const uniforms = { uOpen:{value:1}, uArc:{value:1}, uSmile:{value:0}, uMood:{value:1}, uBreath:{value:0}, uInk:{value:.004}, uSpot:{value:spotList}, uCurl:{value:curlSpots} };
+const mat = (defines,side,frag) => new THREE.ShaderMaterial({ defines:{ BREATH_AT:"vec3(0.,.78,-.12)", BREATH_SIZE:"vec3(.4,.4,.55)", ...defines }, uniforms, side, vertexShader:vertex, fragmentShader:frag });
+const look = (skin,defines={}) => [ // outline first, then the flat-coloured skin
+  mat({INK:1,...defines},THREE.BackSide,`varying vec3 vP,vN; ${paint} ${paintCurl} ${paintProps}
+  void main(){ float ink; vec3 c=${skin}; float s=smoothstep(.2,.5,c.r-c.b);
+    gl_FragColor=vec4(c.r<.7 ? c*.72 : mix(vec3(.80,.56,.42),vec3(.70,.27,.11),s),1.); }`),
+  mat(defines,THREE.FrontSide,`varying vec3 vP,vN; ${paint} ${paintCurl} ${paintProps} ${lightTone}
+  void main(){ float ink; vec3 c=${skin}; float l=dot(normalize(vN),normalize(vec3(-.35,.80,.50))), w=max(fwidth(l),.004);
+    gl_FragColor=vec4(mix(shadow(c),c,smoothstep(-w,w,l+.12)),1.); }`)];
+const NO_BREATH = { BREATH_AT:"vec3(99.)", BREATH_SIZE:"vec3(1.)" };
+const fawnLook = look("paint(vP,ink)"), curlLook = look("paintCurl(vP)",{ BREATH_AT:"vec3(-.2,.62,-.1)", BREATH_SIZE:"vec3(.7,.6,.7)" });
+const began = performance.now(), geometry = sculpt(parts,[-1.12,-.066,-1.12],[17,19,17]), scene = new THREE.Scene();
+scene.add(bone.root); scene.updateMatrixWorld(true);
+const shade = new THREE.Mesh(new THREE.CircleGeometry(1,64).rotateX(-PI/2),new THREE.MeshBasicMaterial({ depthWrite:false })); shade.renderOrder=-1; scene.add(shade);
+const skeleton = new THREE.Skeleton(bones);
+const skinned = geo => fawnLook.map((m,i) => { const s=new THREE.SkinnedMesh(geo,m); s.bind(skeleton,new THREE.Matrix4()); s.frustumCulled=false; s.renderOrder=1-i; scene.add(s); return s; });
+const meshes = skinned(geometry), asleep = skinned(sculpt(headParts,[-1.12,.88,-.40],[17,11,12]));
+const curlGeometry = sculpt(curlParts,[-.86,-.066,-.72],[13,8,12],false);
+curlLook.forEach((m,i) => { const s=new THREE.Mesh(curlGeometry,m); s.position.set(-.10,.02,0); s.renderOrder=1-i; scene.add(s); asleep.push(s); });
+
+/* ------------------------------------------------------------------ posing */
+const rot = (name,x=0,y=0,z=0) => bone[name].rotation.set(x,y,z,"YXZ");
+const Q = () => new THREE.Quaternion(), wq = Q(), t1 = V(0,0,0);
+let footError = 0;
+// Two-bone leg: puts the ankle at a floor-space target and turns the hoof to the given yaw / pitch.
+function reach(l, target, yaw, pitch, pole, track) {
+  const up=bone[l.k+"Up"+l.side], low=bone[l.k+"Lo"+l.side], hoof=bone[l.k+"Hoof"+l.side], body=bone[l.body];
+  const a=low.userData.rest, b=hoof.userData.rest, A=a.length(), B=b.length();
+  const goal=body.worldToLocal(target.clone()).sub(up.position), want=goal.length(), d=clamp(want,.12,(A+B)*.998);
+  if (track) footError=max(footError,want-d); // how far a planted hoof misses its spot
+  const dir=goal.normalize(), side=pole.clone().addScaledVector(dir,-pole.dot(dir)).normalize();
+  const c=(A*A+d*d-B*B)/(2*d), knee=dir.clone().multiplyScalar(c).addScaledVector(side,sqrt(max(0,A*A-c*c)));
+  const shin=dir.clone().multiplyScalar(d).sub(knee).normalize();
+  up.quaternion.setFromUnitVectors(a.clone().normalize(),knee.clone().normalize());
+  low.quaternion.setFromUnitVectors(b.clone().normalize(),shin.applyQuaternion(up.quaternion.clone().invert()));
+  up.updateMatrixWorld(true); low.getWorldQuaternion(wq);
+  hoof.quaternion.copy(wq.invert()).multiply(Q().setFromEuler(new THREE.Euler(pitch,yaw,0,"YXZ")));
+}
+const kneeF = V(0,0,1), kneeH = V(0,0,-1);
+const home = l => bindAt[l.k+"Hoof"+l.side];
+const wrap = x => x-floor(x);
+const bump = (p,c,w) => { let d=wrap(p-c+.5)-.5; return exp(-(d*d)/(w*w)); };
+
+const LAP = 2.6, HOPS = 5, HOP = LAP/HOPS, RADIUS = .63, STANCE = .28;
+const path = t => { const a=t/LAP*2*PI; return { x:RADIUS*sin(a), z:RADIUS*cos(a), yaw:a+PI/2 }; };
+const bodyRise = p => -.098+.20*bump(p,.395,.095)+.10*bump(p,.90,.075);
+const touch = { hL:-.05, hR:0, fL:.55, fR:.51 }; // when in the bound each hoof lands
+
+const base = {
+  model() { return { open:1, arc:1 }; },
+  excited(t) {
+    const p=wrap(t/HOP), at=path(t), nod=-.24*bump(p,.27,.14)+.17*bump(p,.64,.14);
+    const rise=bodyRise(p), loose=lag=>(bodyRise(wrap(p-.05-lag))-bodyRise(wrap(p-.13-lag)))/.08, swing=loose(0); // speed a moment ago, for loose parts
+    bone.root.position.set(at.x,0,at.z); bone.root.rotation.set(0,at.yaw,0);
+    bone.body.position.y+=rise; bone.body.position.x+=.07; rot("body",nod,0,-.15);
+    rot("pelvis",.14*bump(p,.9,.16)-.10*bump(p,.42,.14),-.13,0); rot("chest",-.08*bump(p,.9,.16),.13,0);
+    rot("neck",.10-nod*.45,.12,.03); rot("head",-nod*.5-.05,.14,.07);
+    rot("earL",0,0,-.10-.17*swing); rot("earR",0,0,.10+.17*swing);
+    ["tail","tail2","tail3"].forEach((n,i) => rot(n,[-.10,.02,.05][i]-.13*loose(i*.09),0,[.10,.13,.16][i]*sin(t/HOP*2*PI-i*.8))); // each joint follows the one before
+    scene.updateMatrixWorld(true);
+    for (const l of legs) {
+      const c=t/HOP-touch[l.k+l.side], n=floor(c), u=c-n, h=home(l), front=l.k==="f";
+      const plant=n => { const m=path((n+STANCE/2+touch[l.k+l.side])*HOP), s=sin(m.yaw), k=cos(m.yaw), x=h.x*.92, z=h.z+(front?.03:.0); return V(m.x+x*k+z*s,h.y,m.z-x*s+z*k); };
+      let target, pitch=0;
+      if (u<STANCE) target=plant(n);
+      else {
+        const v=(u-STANCE)/(1-STANCE), s=sin(at.yaw), k=cos(at.yaw);
+        target=plant(n).lerp(plant(n+1),smooth(0,1,v));
+        const out=front ? .26*sin(PI*clamp((v-.35)/.65)) : -.26*sin(PI*clamp(v/.6));
+        target.x+=s*out; target.z+=k*out; target.y+=(front?.20:.18)*sin(PI*v)**.8+max(0,rise)*.6*sin(PI*v);
+        pitch=(front ? -.5*sin(PI*clamp((v-.4)/.6))+.9*sin(PI*clamp(v/.5)) : 1.15*sin(PI*clamp(v/.75)));
+      }
+      reach(l,target,at.yaw,pitch,front?kneeF:kneeH,u<STANCE);
+    }
+    const happy=wrap(t/LAP/2)>.62;
+    return { open:happy?0:1, arc:1, smile:1 };
+  },
+  idle(t,look) {
+    const breathe=sin(t*2*PI/3.2), sway=sin(t*2*PI/6.4), wagOn=smooth(.6,.9,sin(t*2*PI/5.2+.4)), flick=(a,d)=>{ const x=wrap(t/a)*a-d; return x>0&&x<.5 ? sin(x/.5*4*PI)*(1-x/.5) : 0; };
+    bone.body.position.y+=.006*breathe-.012; bone.body.position.x+=.012*sway; rot("body",0,0,-.012*sway);
+    const tilt=.13*smooth(.35,.75,sin(t*2*PI/9));
+    rot("neck",.02*breathe,look.yaw*.4,0); rot("head",-look.pitch-.015*breathe,look.yaw*.6,tilt);
+    rot("earL",.35*flick(4.3,1.2),0,-.05+.03*breathe+.42*flick(4.3,1.2)); rot("earR",.35*flick(5.9,3.1),0,.05-.03*breathe-.42*flick(5.9,3.1));
+    ["tail","tail2","tail3"].forEach((n,i) => rot(n,.02*breathe,0,[.16,.17,.20][i]*wagOn*sin(t*2*PI*1.9-i*.75)+.03*sin(t*2*PI/3.2-i*.7)));
+    scene.updateMatrixWorld(true);
+    for (const l of legs) reach(l,home(l).clone(),0,0,l.k==="f"?kneeF:kneeH);
+    const b=wrap(t/3.7)*3.7, two=wrap(t/11.1)*11.1, shut=x=>1-smooth(0,.07,x)*(1-smooth(.12,.22,x));
+    const glad=wrap(t/9)*9-1.55; // mid head-tilt: a contented squint
+    if (glad>0&&glad<1.4) return { open:max(1-smooth(0,.1,glad),smooth(1.28,1.4,glad)), arc:1, breath:.004*breathe };
+    return { open:min(shut(b-2.2),two>7.4?shut(b-2.55):1), arc:-1, breath:.004*breathe };
+  },
+  sleeping(t) {
+    const b=.5-.5*cos(t*2*PI/4.2), h=bone.head;
+    rot("head",.24+.012*b,-.70,.20); // turned back over the body, chin down on the tail
+    const middle=H.clone().sub(bindAt.head).multiplyScalar(HEAD).applyQuaternion(h.quaternion);
+    h.position.set(.13,.79+.014*b,.29).sub(middle).sub(bindAt.neck);
+    rot("earL",0,0,.34-.03*b); rot("earR",0,0,-.34+.03*b);
+    return { open:0, arc:-1, breath:.022*b };
+  },
+};
+
+/* ------------------------------------------------------------------ props, sculpted and lit like the fawn */
+const box = (cx,cy,cz,hx,hy,hz,rad) => (x,y,z) => { const a=abs(x-cx)-hx+rad, b=abs(y-cy)-hy+rad, c=abs(z-cz)-hz+rad;
+  return hypot(max(a,0),max(b,0),max(c,0))+min(max(a,b,c),0)-rad; };
+const props = {}, blobs = [];
+function prop(name, skin, fields, lo, cells) {
+  const g=new THREE.Group(), geo=sculpt(fields.map(([f,k=.012]) => ["root",f,k]),lo,cells,false);
+  look(skin,NO_BREATH).forEach((m,i) => { const s=new THREE.Mesh(geo,m); s.renderOrder=1-i; s.frustumCulled=false; g.add(s); });
+  g.visible=false; scene.add(g); props[name]=g;
+}
+prop("gift","paintGift(vP)",[[box(0,.165,0,.185,.165,.185,.03)],[box(0,.345,0,.212,.055,.212,.03)],
+  [mirror(ell(.085,.455,0,.088,.052,.045)),.02],[ell(0,.445,0,.04,.042,.045),.02]],[-.33,-.066,-.33],[5,5,5]);
+prop("mail","paintMail(vP)",[[box(0,0,0,.235,.16,.032,.028)]],[-.33,-.264,-.132],[5,4,2]);
+prop("lock","paintLock(vP)",[[box(0,.165,0,.175,.145,.085,.05)],[(x,y,z) => max(hypot(hypot(x,max(y-.37,0))-.105,z)-.034,.2-y),.02]],[-.264,-.066,-.198],[4,5,3]);
+prop("screen","paintScreen(vP)",[[box(0,.44,0,.33,.21,.035,.03)],[box(0,.17,-.01,.05,.12,.03,.02),.04],[ell(0,.03,0,.17,.035,.11),.04]],[-.396,-.066,-.198],[6,6,3]);
+for (let i=0;i<7;i++) { const m=new THREE.Mesh(shade.geometry,shade.material); m.renderOrder=-1; m.visible=false; scene.add(m); blobs.push(m); }
+let blobAt = 0;
+const blob = (x,z,rx,rz) => { const m=blobs[blobAt++]; m.visible=true; m.position.set(x,-.006,z); m.scale.set(max(rx,.001),1,max(rz,.001)); };
+function put(name, x, y, z, ry=0, rx=0, rz=0, size=1, shadow=.26) {
+  const g=props[name]; g.visible=size>.01; g.position.set(x,y,z); g.rotation.set(rx,ry,rz,"YXZ"); g.scale.setScalar(max(size,.01)); if (shadow&&size>.01) blob(x,z,shadow*size,shadow*size*.8); return g; }
+function hold(name, on, v, rx=0, size=1) { // carry a prop on a bone
+  scene.updateMatrixWorld(true); const g=props[name]; g.visible=size>.01; g.position.copy(bone[on].localToWorld(v)); bone[on].getWorldQuaternion(g.quaternion);
+  g.quaternion.multiply(Q().setFromAxisAngle(V(1,0,0),rx)); g.scale.setScalar(max(size,.01)); return g; }
+
+/* ------------------------------------------------------------------ acting */
+const lerp = (a,b,k) => a+(b-a)*k;
+const add = (name,x=0,y=0,z=0) => { const e=bone[name].rotation; e.set(e.x+x,e.y+y,e.z+z,"YXZ"); };
+const spring = (a,b,x) => { x=clamp((x-a)/(b-a)); return x<=0?0:x>=1?1:1+2.4*(x-1)**3+1.4*(x-1)**2; }; // arrives with a small overshoot
+const hold01 = (t,a,b,c,d) => smooth(a,b,t)*(1-smooth(c,d,t));
+const blinkAt = (t,...at) => min(1,...at.map(a => 1-smooth(0,.07,t-a)*(1-smooth(.12,.22,t-a))));
+const flickAt = (t,a) => { const x=(t-a)/.5; return x>0&&x<1?sin(x*4*PI)*(1-x):0; };
+const stage = (x=0,y=0,z=0,yaw=0,roll=0) => { bone.root.position.set(x,y,z); bone.root.rotation.set(0,yaw,roll,"YXZ"); };
+const ears = (l,r=l) => { add("earL",0,0,l); add("earR",0,0,-r); }; // up is positive
+let aim = [0,0,0];
+const face = (yaw,pitch=0,tilt=0) => { aim=[yaw,pitch,tilt]; add("neck",pitch*.4,yaw*.4); add("head",pitch*.6,yaw*.6,tilt); };
+const wag = (t,amp,hz,lift=0) => ["tail","tail2","tail3"].forEach((n,i) => add(n,lift*[1,.5,.3][i],0,amp*[.8,1,1.15][i]*sin(t*2*PI*hz-i*.75)));
+let eyeLine = 0; // camera direction this frame
+const toViewer = (limit=1.05) => { const d=eyeLine-bone.root.rotation.y, w=d-Math.round(d/(2*PI))*2*PI; return clamp(w,-limit,limit)*(1-smooth(2.2,2.8,abs(w))); };
+// Hops: height above the floor, and the crouch that comes before and after.
+const hop = (t,at,len,h) => { const u=(t-at)/len; return { y:u>0&&u<1?4*h*u*(1-u):0, dip:hold01(t,at-.22,at-.05,at-.04,at+.03)+hold01(t,at+len-.02,at+len+.06,at+len+.08,at+len+.32), u:clamp(u) }; };
+
+const drift = u => cos(PI*u)*smooth(0,.22,u)*(1-smooth(.78,1,u)); // rising is positive, falling negative, still on the ground
+
+// Final step of every pose: lower the body into a stand, sit or lie-down and place the four hooves.
+function settle({ sit=0, lie=0, dip=0, air=0, stretch=0, tap=0, step=null, lean=0 }={}) {
+  const B=bone.body;
+  B.position.y+=-.012-.185*sit-.300*lie-.085*dip; B.position.z+=lean;
+  add("body",-.68*sit); add("neck",.30*sit+1.08*lie); add("head",.32*sit-.98*lie);
+  add("tail",.34*sit-.42*lie); add("tail2",.18*sit-.16*lie);
+  scene.updateMatrixWorld(true);
+  if (sit) { const level=bone.neck.getWorldQuaternion(Q()).invert().multiply(Q().setFromEuler(new THREE.Euler(aim[1],bone.root.rotation.y+aim[0],aim[2],"YXZ"))); bone.head.quaternion.slerp(level,sit); }
+  for (const l of legs) {
+    const f=l.k==="f", h=home(l), g=h.clone();
+    if (sit) g.lerp(f?V(l.s*.125,h.y,.20):V(l.s*.265,h.y,.03),sit);
+    if (lie) g.lerp(f?V(l.s*.15,.108,.53):V(l.s*.27,.112,.02),lie);
+    let pitch=-1.45*lie;
+    if (air) { g.y+=air*(f?.09:.07)*(1-stretch*.4); g.z+=air*stretch*(f?.24:-.24)+air*(1-stretch)*(f?.05:-.03); pitch+=air*(f?lerp(.7,-.35,stretch):lerp(.5,1.0,stretch)); }
+    if (tap&&f&&l.s<0) { g.y+=.12*tap; g.z+=.05*tap; pitch-=.35*tap; }
+    if (step) { const p=step(l); g.y+=p.y; g.z+=p.z; pitch+=p.pitch; }
+    const pole=(f?V(0,0,1):V(0,0,-1)).lerp(f?V(0,.1,1):V(l.s*.6,.8,.5),sit).lerp(f?V(l.s*.5,.6,-.2):V(l.s*.9,.35,.1),lie);
+    reach(l,bone.root.localToWorld(g),bone.root.rotation.y,pitch,pole);
+  }
+}
+const TROT = .52, STRIDE = .24;
+const trotStep = t => l => { // diagonal pairs; the planted half travels back at exactly floor speed
+  const u=wrap(t/TROT+((l.k==="f")===(l.s>0)?0:.5)); if (u<.5) return { y:0, z:STRIDE*(.5-u*2), pitch:0 };
+  const v=(u-.5)*2; return { y:.13*sin(PI*v), z:STRIDE*(-.5+smooth(0,1,v)), pitch:.75*sin(PI*clamp(v/.7)) }; };
+function floorRush(t) { const speed=STRIDE*2/TROT; // marks on the floor passing under the trot
+  for (let i=0;i<4;i++) { const u=wrap(t*speed/2.6+i/4), z=1.3-2.6*u, k=sin(PI*u); blob([.52,-.48,.60,-.58][i],z,0.034*k,.20*k); } }
+
+const states = [
+ { group:"Home" },
+ { id:"ready", name:"Ready", text:"Stands, blinks, flicks an ear and wags.", deg:38, y:.93, span:2.42, pose:(t,look) => base.idle(t,look) },
+ { id:"offline", name:"Offline", text:"Lies down with drooped ears and a little sigh.", deg:42, elev:8, y:.62, span:2.5, shift:.14, len:6, pose(t) {
+     const up=hold01(t,2.6,3.2,4.3,5.0), sigh=sin(t/6*4*PI);
+     stage(0,0,-.22); ears(-.72+.22*up+.03*sigh); face(.10*sin(t/6*2*PI)+up*toViewer(.55),-.18*up,.10-.1*up); wag(t,.03,1/6,-.1); settle({ lie:1 });
+     return { open:min(lerp(.60,.86,up),blinkAt(t,1.2,3.5,5.1)), arc:-1, mood:-1, breath:.012+.012*sigh }; },
+   over:o => o.signal(.94,.56,-1) },
+ { id:"paused", name:"Paused", text:"Curled up asleep, breathing slowly.", deg:0, elev:7, y:.76, span:2.45, asleep:true, pose:t => base.sleeping(t), over:(o,t) => o.zzz(t) },
+ { id:"copied", name:"ID copied", text:"One quick happy hop.", deg:32, y:1.02, span:2.8, shift:.14, len:2.5, once:true, pose(t) {
+     const a=hop(t,.42,.46,.40), b=hop(t,1.08,.28,.12), y=a.y+b.y, v=drift(a.u);
+     stage(0,y); face(toViewer(),-.10*(y>0),.10*hold01(t,1.3,1.5,1.9,2.2)); ears(.05-.42*v); wag(t,.17*hold01(t,.3,.5,1.9,2.4),3.2,-.18*v);
+     settle({ dip:max(a.dip,b.dip*.6), air:smooth(0,.12,y) });
+     const glad=t>.36&&t<2.05; return { open:glad?0:blinkAt(t,2.3), arc:1, smile:glad?1:0 }; },
+   over:(o,t) => o.check(.86,.56,1.25*spring(.55,.85,t)*(1-smooth(2.0,2.2,t))) },
+ { id:"launch", name:"First launch", text:"Peeks in from the edge, then jumps into place.", deg:0, y:.95, span:2.75, len:4.8, once:true, pose(t) {
+     const peek=hold01(t,.35,.75,1.75,1.95), a=hop(t,2.25,.62,.36), b=hop(t,3.05,.26,.09), jump=a.u, turn=smooth(2.85,3.05,t);
+     if (t<2.2) { stage(lerp(-2.25,-1.42,peek),.03*peek,0,.15,-.20*peek); face(.12,.02,-.16*peek+.10*hold01(t,1.05,1.2,1.4,1.55)); ears(.08+.3*flickAt(t,1.0),.08); settle(); }
+     else { stage(lerp(-2.25,0,jump),a.y+b.y,0,lerp(1.25,.42,turn)); const v=drift(jump); face(toViewer()*smooth(.3,.9,jump),0,.12*hold01(t,3.4,3.6,4.2,4.5)); ears(.05-.35*v);
+       wag(t,.17*smooth(2.9,3.2,t)*(1-smooth(4.3,4.8,t)),2.6,-.16*v); settle({ dip:max(a.dip*(t>2.6),b.dip*.6), air:smooth(0,.12,a.y+b.y), stretch:sin(PI*jump) }); }
+     const glad=t>2.95&&t<4.1; return { open:glad?0:blinkAt(t,1.15,1.45,4.4), arc:1, smile:t>2.3&&t<4.2?1:0 }; } },
+ { group:"Connecting" },
+ { id:"connecting", name:"Connecting", text:"Bounds in circles, too excited to wait.", deg:0, elev:6, y:.91, span:2.95, pose:t => base.excited(t), over:(o,t) => o.twinkle(t), overBehind:true },
+ { id:"waiting", name:"Waiting for approval", text:"Sits, tilts its head and taps a hoof.", deg:0, y:.88, span:2.55, shift:.14, len:4.8, pose(t) {
+     const side=smooth(.2,.55,t)*(1-smooth(2.5,2.9,t)), tapping=x => { const u=wrap(x/2.4)*2.4; return u>.9&&u<1.8?abs(sin((u-.9)/.9*3*PI)):0; };
+     stage(-.04,0,-.08,.48); face(toViewer(),-.04,lerp(-.20,.22,side)); ears(.10+.10*side,.20-.10*side); wag(t,.05,.42);
+     settle({ sit:1, tap:tapping(t) }); return { open:blinkAt(t,.3,2.6), arc:-1, breath:.004*sin(t/4.8*4*PI) }; },
+   over:(o,t) => o.dots(.90,.40,t) },
+ { id:"incoming", name:"Incoming request", text:"Ears shoot up and it looks straight at you.", deg:28, y:.98, span:2.65, shift:.12, len:4, pose(t) {
+     const k=spring(.75,1.05,t)*(1-smooth(3.45,3.9,t)), a=hop(t,.78,.24,.11);
+     stage(0,a.y); face(lerp(-.55,toViewer(),k),lerp(.12,-.08,k)); ears(lerp(-.16,.50,k)+.18*flickAt(t,2.0),lerp(-.16,.50,k)+.18*flickAt(t,2.5)); wag(t,.05*(1-k)+.02,1,.16*k);
+     settle({ air:smooth(0,.1,a.y), dip:a.dip*.7*(t>.9), lean:.03*k }); return { open:lerp(1,1.10,k)*blinkAt(t,.25,2.3), arc:-1, smile:0 }; },
+   over:(o,t) => o.bang(.80,.50,spring(.78,1.05,t)*(1-smooth(3.4,3.6,t)),t) },
+ { id:"connected", name:"Connected", text:"The big leap from the logo, with a burst of sparkles.", deg:0, y:1.10, span:3.05, len:3.8, once:true, pose(t) {
+     const z=hop(t,.30,.26,.09), a=hop(t,.92,.66,.52), b=hop(t,1.85,.32,.15), c=hop(t,2.27,.30,.12), y=z.y+a.y+b.y+c.y, v=drift(a.u), side=smooth(0,1,z.u)*(1-smooth(0,1,b.u));
+     stage(-.42*smooth(0,1,z.u)+.84*a.u-.42*smooth(0,1,b.u),y,0,.45+1.02*side); add("body",-.30*v); face(lerp(toViewer(),.30*-1,side),-.10*(y>0)+.12*v); ears(.08-.42*v); wag(t,.17*hold01(t,2.1,2.3,3.1,3.6),3.2,-.20*v);
+     settle({ dip:max(a.dip*1.2,b.dip*.5,c.dip*.5,z.dip*.4), air:smooth(0,.12,y), stretch:sin(PI*a.u) });
+     const glad=t>1.7&&t<3.2; return { open:glad?0:blinkAt(t,3.5), arc:1, smile:t>.8&&t<3.3?1:0 }; },
+   over:(o,t) => o.burst(t-1.18), overBehind:true },
+ { id:"declined", name:"Declined, not found or timed out", text:"Ears drop, a small shake of the head.", deg:22, y:.90, span:2.5, shift:.12, len:4, pose(t) {
+     const sad=hold01(t,.25,.6,3.4,3.85), shake=hold01(t,.55,.75,1.8,2.1), low=hold01(t,1.9,2.4,3.3,3.8);
+     stage(); face(toViewer()*(1-.4*low)+.42*shake*sin((t-.55)*2*PI*1.9),.14*sad+.26*low,.08*low); ears(-.80*sad); wag(t,.02,.5,-.42*sad); settle({ dip:.35*sad });
+     return { open:min(lerp(1,.62,sad),blinkAt(t,.3,2.2)), arc:-1, mood:sad>.5?-1:1 }; },
+   over:(o,t) => o.cross(.74,.66,1.2*spring(.6,.85,t)*(1-smooth(3.2,3.4,t))) },
+ { id:"blocked", name:"Blocked ID", text:"Hmph. Turns its back, with one glance over the shoulder.", deg:24, y:.92, span:2.6, len:6, pose(t) {
+     const a=hop(t,.85,.34,.13), b=hop(t,5.2,.34,.13), away=smooth(0,1,a.u)*(1-smooth(0,1,b.u)), peek=hold01(t,2.7,3.0,3.7,3.85), huff=hold01(t,.15,.4,5.0,5.3);
+     stage(0,a.y+b.y,0,.42+2.42*away); face(lerp(toViewer()*(1-away),-1.25,peek),-.24*huff*(1-peek)); if (peek) add("chest",0,-.24*peek); ears(.02-.25*huff*(1-peek)+.2*peek);
+     add("tail",.10*away,0,.55*(hold01(t,1.5,1.62,1.7,1.95)-hold01(t,1.85,1.97,2.05,2.3)+hold01(t,4.1,4.22,4.3,4.6))); wag(t,.03,.5);
+     settle({ air:smooth(0,.12,a.y+b.y), dip:max(a.dip,b.dip)*.6 }); return { open:huff>.4?(peek>.5?.55:0):blinkAt(t,5.6), arc:-1, mood:huff>.4?-1:1 }; } },
+ { group:"During a session" },
+ { id:"sharing", name:"Sharing your screen", text:"Sits alert by the screen, wagging slowly.", deg:0, y:.88, span:2.65, len:7, pose(t) {
+     const watch=hold01(t,3.2,3.6,5.6,6.0); stage(-.30,0,-.06,.62); face(lerp(toViewer(),.42,watch),lerp(-.04,.16,watch),.06*watch); ears(.26+.16*flickAt(t,1.6),.26); wag(t,.17,.571);
+     put("screen",.66,0,.22,-.34,0,0,1.0,.24); settle({ sit:1 }); return { open:blinkAt(t,1.0,3.3,5.7), arc:-1, breath:.004*sin(t/7*4*PI) }; } },
+ { id:"searching", name:"Reconnecting", text:"Stretches up and looks around for the signal.", deg:14, y:.95, span:2.65, shift:.14, len:5, pose(t) {
+     const s=x => smooth(0,.35,x)*(1-smooth(1.7,2.05,x)), l=s(t-.2), q=s(t-2.6), side=l-q;
+     stage(0,0,0,.14*side); face(1.02*side,-.10*(l+q)+.05,.12*side); bone.neck.position.y+=.035*(l+q); ears(.12+.30*l-.12*q,.12+.30*q-.12*l); wag(t,.04,.6,.05);
+     settle({ lean:.02*side }); return { open:1.04*blinkAt(t,.15,2.45,4.8), arc:-1 }; },
+   over:(o,t) => o.signal(.94,.58,wrap(t/1.25)*4) },
+ { id:"locked", name:"Their screen is locked", text:"Sits beside a padlock and gives it a look.", deg:0, y:.84, span:2.55, len:6, pose(t) {
+     const see=hold01(t,1.0,1.4,3.9,4.3), rattle=hold01(t,2.1,2.2,2.5,2.8)*sin(t*42); stage(-.27,0,-.08,.52); face(lerp(toViewer(),.46,see),lerp(0,.40,see),.15*see); ears(.10+.16*see,.04); wag(t,.05,.5);
+     put("lock",.62,0,.34,-.22,0,.07*rattle,1.12,.24); settle({ sit:1 }); return { open:blinkAt(t,.9,3.2,4.3), arc:-1, breath:.004*sin(t/6*4*PI) }; } },
+ { id:"chat", name:"Chat message", text:"An ear perks toward a speech bubble.", deg:0, y:1.02, span:2.7, len:4.2, pose(t) {
+     const k=spring(.5,.8,t)*(1-smooth(3.6,4.0,t)); stage(-.22,0,0,.30); face(lerp(toViewer(),.42,k),-.16*k,-.14*k); ears(lerp(-.05,.52,k)+.22*flickAt(t,1.4)+.22*flickAt(t,2.3),lerp(-.05,-.16,k)); wag(t,.12*k+.03,1.905);
+     settle(); return { open:blinkAt(t,.45,2.8), arc:-1, smile:k>.6?1:0 }; },
+   over:(o,t) => o.bubble(.92,.46,spring(.45,.75,t)*(1-smooth(3.5,3.7,t)),t) },
+ { id:"moving", name:"File moving", text:"Trots along with an envelope in its mouth.", deg:52, y:.90, span:2.55, pose(t) {
+     const u=wrap(t/TROT*2), y=.030*sin(PI*u); stage(0,0,-.10); bone.body.position.y+=y; add("body",.02*sin(t/TROT*2*PI),0,.02*sin(t/TROT*2*PI)); face(.12,-.06-.03*sin(2*PI*u)); ears(.04-.14*cos(2*PI*u)); wag(t,.09,1/TROT,-.06*cos(2*PI*u-1));
+     floorRush(t); settle({ step:trotStep(t) }); hold("mail","head",V(0,-.055,.60),.12+.10*sin(2*PI*u-.8)); return { open:blinkAt(wrap(t/3.1)*3.1,1.4), arc:-1 }; } },
+ { id:"received", name:"File received", text:"Drops the envelope at your feet and hops.", deg:34, y:.98, span:2.75, len:3.8, once:true, fade:true, pose(t) {
+     const a=hop(t,1.15,.36,.24), b=hop(t,1.68,.32,.17), y=a.y+b.y, dip=hold01(t,.25,.6,.68,1.0), fall=clamp((t-.62)/.20), v=drift(a.u)+drift(b.u);
+     stage(0,y,-.30); face(toViewer()*smooth(.9,1.15,t),.75*dip,.10*hold01(t,2.1,2.3,2.8,3.1)); ears(.04-.36*v-.1*dip); wag(t,.17*hold01(t,.9,1.1,3.0,3.5),3,-.15*v);
+     settle({ dip:max(a.dip,b.dip,dip*.5), air:smooth(0,.12,y) });
+     const size=1, g=hold("mail","head",V(0,-.055,.60),.12,size);
+     if (fall>0) { const p=received.mouth||V(0,.45,.62); put("mail",lerp(p.x,.05,fall),lerp(p.y,.165,fall*fall)+.05*sin(PI*clamp((t-.82)/.16)),lerp(p.z,.80,fall),.42*fall,lerp(.75,-.22,fall),.06*fall,size,.24*fall); } else received.mouth=g.position.clone();
+     const glad=t>1.05&&t<3.0; return { open:glad?0:blinkAt(t,3.3), arc:1, smile:glad?1:0 }; } },
+ { id:"ended", name:"Session ended", text:"Waves goodbye with its tail, then settles down.", deg:22, y:.86, span:2.6, len:7, once:true, fade:true, pose(t) {
+     const a=hop(t,2.75,.34,.12), turned=1-smooth(0,1,a.u), rest=smooth(3.6,4.5,t), over=turned*smooth(0,.3,t);
+     stage(0,a.y,-.12*rest,lerp(.55,2.55,turned)); face(lerp(toViewer(.8)*(1-turned),-1.25,over),.05*rest,.10*over+.10*rest); add("chest",0,-.20*over); ears(.12*(1-rest)-.32*rest);
+     const wave=hold01(t,.35,.6,2.3,2.6); wag(t,.30*wave+.02,1.55,.10*wave-.1*rest); settle({ lie:rest, air:smooth(0,.12,a.y), dip:a.dip*.6 });
+     return { open:t>4.6?0:t>1.0&&t<2.3?0:blinkAt(t,3.4), arc:t>4?-1:1, smile:t<2.5?1:0, breath:.012*rest*(1+sin(t*2)) }; } },
+ { group:"Updates" },
+ { id:"update", name:"Update available", text:"Noses a small gift box toward you.", deg:52, y:.80, span:2.65, len:3.6, pose(t) {
+     const down=hold01(t,.3,.8,2.1,2.6), push=bumpAt(t,1.05)+bumpAt(t,1.65), after=max(0,sin((t-1.1)*18))*hold01(t,1.05,1.12,1.3,1.6)+max(0,sin((t-1.7)*18))*hold01(t,1.65,1.72,1.9,2.2);
+     stage(0,0,-.42); face(toViewer(.9)*(1-down),.58*down+.10*push,.08*hold01(t,2.7,2.9,3.2,3.5)); ears(.08+.14*down); wag(t,.12,1.667); put("gift",0,0,.63+.05*push,.35,.10*after,0,1,.30);
+     settle({ lean:.05*push, dip:.5*down }); return { open:blinkAt(t,.25,2.5), arc:-1, smile:t>2.6&&t<3.5?1:0 }; } },
+ { id:"installing", name:"Downloading or installing", text:"Trots along with the box on its back.", deg:62, y:.88, span:2.55, pose(t) {
+     const u=wrap(t/TROT*2), y=.030*sin(PI*u), lift=.035*max(0,sin(2*PI*(u-.25))); stage(0,0,.02); bone.body.position.y+=y; add("body",.02*sin(t/TROT*2*PI)); face(.10,-.04-.03*sin(2*PI*u)); ears(.02-.14*cos(2*PI*u)); wag(t,.08,1/TROT,-.20-.05*cos(2*PI*u-1));
+     floorRush(t); settle({ step:trotStep(t) }); hold("gift","body",V(0,.245+lift,-.17),.03*sin(2*PI*u),.92); return { open:blinkAt(wrap(t/3.1)*3.1,1.9), arc:-1, smile:1 }; } },
+ { id:"failed", name:"Update failed", text:"Sits puzzled beside the tipped-over box.", deg:0, y:.88, span:2.65, shift:-.03, len:5.6, pose(t) {
+     const see=hold01(t,.5,.9,2.4,2.8); stage(-.30,0,-.08,.50); face(lerp(toViewer(),.46,see),lerp(-.02,.34,see),lerp(.24,.05,see)); ears(-.42+.1*flickAt(t,3.4),.16); wag(t,.03,.36);
+     put("gift",.50,.195,.24,-.55,0,-PI/2,.92,0); blob(.68,.33,.30,.20); settle({ sit:1 }); return { open:blinkAt(t,.45,2.5,4.6), arc:-1, mood:-1, breath:.004*sin(t/5.6*4*PI) }; },
+   over:(o,t) => o.question(.84,.48,t) },
+];
+const received = {};
+function bumpAt(t,at) { const x=(t-at)/.13; return exp(-x*x); }
+let number=0; for (const s of states) if (s.id) s.n=++number;
+const cast = states.filter(s => s.id), byId = Object.fromEntries(cast.map(s => [s.id,s]));
+
+/* ------------------------------------------------------------------ drawing: one renderer for every canvas.
+   All visible fawns are rendered side by side in one picture, which is then copied out once per frame. */
+let S = 64, sheet = null; const gl = new THREE.WebGLRenderer({ canvas:new OffscreenCanvas(64,64), antialias:true, alpha:true });
+gl.setPixelRatio(1); gl.setSize(S,S,false); gl.outputColorSpace=THREE.LinearSRGBColorSpace;
+const camera = new THREE.PerspectiveCamera(20,1,1,40);
+let dark = matchMedia("(prefers-color-scheme: dark)").matches;
+
+function roomFor(size) { size=Math.ceil(size/64)*64; if (size>S) { S=size; gl.setSize(S,S,false); } }
+function draw(...a) { roomFor(a[8]??a[0].canvas.width); const copy=shoot(0,0,...a); develop(); copy(); sheet.close(); }
+const develop = () => sheet=gl.domElement.transferToImageBitmap(); // the finished picture, handed over without copying
+// Renders one fawn at column px gx, row px gy of the shared picture; the returned function copies it out.
+function shoot(gx, gy, ctx, id, time, deg, elev, px=1, x0=0, y0=0, w=ctx.canvas.width) {
+  const s=byId[id], t=s.len?wrap(time/s.len)*s.len:time, a=deg*PI/180, e=elev*PI/180, wide=1+.16*min(1,abs(deg-s.deg)/50), dist=s.span*wide/2/Math.tan(camera.fov*PI/360), asleep3d=!!s.asleep;
+  const sx=cos(a)*(s.shift||0), sz=-sin(a)*(s.shift||0); // moves the picture sideways to make room for a sign
+  camera.position.set(sx+sin(a)*cos(e)*dist,s.y+sin(e)*dist,sz+cos(a)*cos(e)*dist); camera.lookAt(sx,s.y,sz); camera.updateMatrixWorld(); eyeLine=a;
+  for (const b of bones) { b.position.copy(b.userData.rest); b.quaternion.identity(); }
+  for (const k in props) props[k].visible=false; for (const m of blobs) m.visible=false; blobAt=0;
+  bone.head.scale.setScalar(HEAD);
+  const turn=((deg+180)%360+360)%360-180, give=1-smooth(80,130,abs(turn));
+  const f=s.pose(t,{ yaw:clamp(turn*PI/180,-1.05,1.05)*give, pitch:e*.45*give });
+  uniforms.uOpen.value=f.open; uniforms.uArc.value=f.arc; uniforms.uSmile.value=f.smile||0; uniforms.uMood.value=f.mood||1; uniforms.uBreath.value=f.breath||0; uniforms.uInk.value=px*2.2/w;
+  for (const m of meshes) m.visible=!asleep3d; for (const m of asleep) m.visible=asleep3d;
+  scene.updateMatrixWorld(true);
+  const rear=bone.tail.getWorldPosition(V(0,0,0)), nose=bone.head.localToWorld(V(0,.2,.2)), high=clamp((bone.body.position.y+bone.root.position.y-bindAt.body.y)*1.6,0,.5);
+  shade.position.set((rear.x+nose.x)/2,-.004,(rear.z+nose.z)/2); shade.rotation.y=Math.atan2(nose.x-rear.x,nose.z-rear.z);
+  shade.scale.set(.40*(1-high),1,(hypot(nose.x-rear.x,nose.z-rear.z)/2+.14)*(1-high));
+  if (asleep3d) { shade.position.set(-.12,-.004,.06); shade.rotation.y=0; shade.scale.set(.82,1,.70); }
+  shade.material.color.set(dark?"#312120":"#EED2B8"); skeleton.update();
+  gl.setViewport(gx,gy,w,w); gl.setScissor(gx,gy,w,w); gl.setScissorTest(true); gl.setClearColor(0,0); gl.render(scene,camera);
+  const signs3d=s.over&&overlay(ctx,w,w/s.span/wide);
+  const paste=() => ctx.drawImage(sheet,gx,S-gy-w,w,w,x0,y0,w,w), signs=() => { if (!s.over) return; ctx.save(); ctx.beginPath(); ctx.rect(x0,y0,w,w); ctx.clip(); ctx.translate(x0,y0); ctx.lineCap=ctx.lineJoin="round"; s.over(signs3d,t); ctx.restore(); };
+  return () => { ctx.globalAlpha=s.fade?smooth(0,.22,t)*(1-smooth(s.len-.25,s.len-.02,t)):1; // only for the demo loop
+  if (s.overBehind) { signs(); paste(); } else { paste(); signs(); }
+  ctx.globalAlpha=1; };
+}
+// Signs drawn flat beside the head: x and y are distances from the head's centre, in fawn units.
+function overlay(ctx,w,U) {
+  const q=bone.head.localToWorld(V(0,.30,.05)).project(camera), hx=(q.x+1)/2*w, hy=(1-q.y)/2*w, ink=dark?"#F6C9A4":"#A43D16", gold=dark?"#F0A45F":"#DB8233", paper=dark?"#FFF0DF":"#FFFAEC";
+  const nap=V(.15,.80,.10).project(camera);
+  const at=(x,y,k,f) => { if (k<=.01) return; ctx.save(); ctx.translate(min(hx+x*U,w-.20*U),max(hy-y*U,.20*U)); ctx.scale(k*U,k*U); f(); ctx.restore(); };
+  const line=(width,color,...pts) => { ctx.lineWidth=width; ctx.strokeStyle=color; ctx.beginPath(); pts.forEach((p,i) => i?ctx.lineTo(...p):ctx.moveTo(...p)); ctx.stroke(); };
+  const disc=(x,y,r,c) => { ctx.fillStyle=c; ctx.beginPath(); ctx.arc(x,y,r,0,7); ctx.fill(); };
+  const star=(x,y,r,c=gold) => { ctx.fillStyle=c; ctx.beginPath(); for (let i=0;i<8;i++) { const d=i%2?r*.34:r; ctx.lineTo(x+sin(i*PI/4)*d,y-cos(i*PI/4)*d); } ctx.fill(); };
+  return {
+    check:(x,y,k) => at(x,y,k,() => { disc(0,0,.155,ink); line(.05,dark?"#402C29":"#FFFAEC",[-.07,.005],[-.018,.058],[.075,-.055]); }),
+    cross:(x,y,k) => at(x,y,k,() => { disc(0,0,.145,ink); const c=dark?"#402C29":"#FFFAEC"; line(.048,c,[-.05,-.05],[.05,.05]); line(.048,c,[.05,-.05],[-.05,.05]); }),
+    bang:(x,y,k,t) => at(x,y,k,() => { ctx.rotate(.14+.05*sin(t*9)*(t<1.8)); line(.085,ink,[0,-.17],[0,.03]); disc(0,.15,.052,ink); }),
+    question:(x,y,t) => at(x,y,1,() => { ctx.translate(0,.02*sin(t/5.6*4*PI)); ctx.rotate(.12+.10*sin(t/5.6*2*PI)); ctx.lineWidth=.07; ctx.strokeStyle=ink; ctx.beginPath(); ctx.arc(0,-.085,.088,PI*1.02,PI*2.32); ctx.quadraticCurveTo(0,.015,0,.06); ctx.stroke(); disc(0,.165,.045,ink); }),
+    dots:(x,y,t) => at(x,y,1,() => { for (let i=0;i<3;i++) { const u=wrap(t/1.2-i*.16), k=sin(PI*clamp(u/.5)); disc((i-1)*.135,-.055*k,.040+.012*k,ink); } }),
+    signal:(x,y,level) => at(x,y,1,() => { const off=level<0; ctx.globalAlpha=off?.55:1; disc(0,.12,.036,ink);
+      for (let i=0;i<3;i++) { ctx.globalAlpha=off?.55:level>i+1?1:.22; ctx.lineWidth=.045; ctx.strokeStyle=ink; ctx.beginPath(); ctx.arc(0,.12,.10+i*.085,-PI*.75,-PI*.25); ctx.stroke(); }
+      ctx.globalAlpha=1; if (off) { line(.085,dark?"#402C29":"#F9E7D4",[-.15,-.17],[.15,.17]); line(.045,ink,[-.15,-.17],[.15,.17]); } }),
+    bubble:(x,y,k,t) => at(x,y,k,() => { ctx.fillStyle=paper; ctx.strokeStyle=ink; ctx.lineWidth=.032; ctx.beginPath(); ctx.roundRect(-.27,-.18,.54,.32,.14); ctx.stroke(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-.17,.10); ctx.lineTo(-.25,.25); ctx.lineTo(-.04,.135); ctx.stroke(); ctx.fill(); ctx.beginPath(); ctx.ellipse(-.10,.06,.13,.075,0,0,7); ctx.fill();
+      for (let i=0;i<3;i++) disc((i-1)*.13,-.02-.03*sin(PI*clamp(wrap(t/1.05-i*.15)/.5)),.034,"#A43D16"); }),
+    burst(u) { if (u<0||u>1.5) return; const [cx,cy]=[w*.5,w*.42]; for (let i=0;i<10;i++) { const d=i*2*PI/10+.3, far=(.62+.30*(i%3)/2)*(1-(1-clamp(u/.7))**3), k=smooth(0,.12,u)*(1-smooth(.75,1.45,u+(i%4)*.06)); star(cx+sin(d)*far*U*1.25,cy-cos(d)*far*U,U*(i%2?.09:.13)*k,i%3?gold:ink); } },
+    twinkle(t) { [[.13,.30],[.86,.22],[.90,.62]].forEach(([x,y],i) => star(x*w,y*w,w*.034*sin(PI*clamp(wrap(t/LAP+i/3)/.55)))); },
+    zzz(t) { const x=(nap.x+1)/2*w, y=(1-nap.y)/2*w;
+      for (let i=0;i<3;i++) { const u=wrap(t/4.2+i/3), s=w*(.022+.030*u), zx=x+w*(.275+.08*u+.018*sin(u*7+i)), zy=y-w*(.06+.32*u); ctx.globalAlpha=smooth(0,.15,u)*(1-smooth(.65,1,u)); line(s*.42,ink,[zx-s,zy-s],[zx+s,zy-s],[zx-s,zy+s],[zx+s,zy+s]); } ctx.globalAlpha=1; },
+  };
+}
+
+/* ------------------------------------------------------------------ page */
+let clock=0, before=null, playing=true, frozen=null, open=null, turnBy=0, tiltBy=0, grid;
+const cards=[];
+for (const s of states) {
+  if (s.group) { const h=document.createElement("h2"); h.textContent=s.group; grid=document.createElement("div"); grid.className="grid"; $("groups").append(h,grid); continue; }
+  const b=document.createElement("button"), c=document.createElement("canvas"), name=document.createElement("b"), num=document.createElement("span"), text=document.createElement("span");
+  b.className="card"; num.className="num"; num.textContent=s.n; name.append(num,s.name); text.textContent=s.text; b.append(c,name,text); grid.append(b);
+  const card={ s, canvas:c, ctx:c.getContext("2d"), from:0, seen:false }; cards.push(card); b.onclick=() => show(card);
+  new IntersectionObserver(es => card.seen=es.at(-1).isIntersecting,{ rootMargin:"60px" }).observe(c);
+}
+const big=$("big").getContext("2d"), small=$("small").getContext("2d");
+function show(card) { open=card; card.from=clock; turnBy=tiltBy=0; $("title").textContent=card.s.n+". "+card.s.name; $("text").textContent=card.s.text+(card.s.once?" Plays once in the app.":""); if (!$("view").open) $("view").showModal(); }
+const go = d => show(cards[(cards.indexOf(open)+d+cards.length)%cards.length]);
+$("prev").onclick=() => go(-1); $("next").onclick=() => go(1); $("replay").onclick=() => open.from=clock; $("close").onclick=() => $("view").close(); $("view").onclose=() => open=null;
+$("view").onclick=e => { if (e.target===$("view")) $("view").close(); };
+let drag=null;
+$("big").onpointerdown=e => { drag={ x:e.clientX, y:e.clientY, moved:0 }; $("big").setPointerCapture(e.pointerId); };
+$("big").onpointermove=e => { if (!drag) return; const dx=e.clientX-drag.x, dy=e.clientY-drag.y; drag.moved+=abs(dx)+abs(dy); turnBy-=dx*.6; tiltBy+=dy*.3; drag.x=e.clientX; drag.y=e.clientY; };
+$("big").onpointerup=() => { if (drag&&drag.moved<5) open.from=clock; drag=null; }; $("big").onpointercancel=() => drag=null;
+const jobs=[];
+function queue(ctx,s,t,deg,elev,ink,least) {
+  const css=ctx.canvas.clientWidth, w=min(1200,Math.round(css*min(2,max(devicePixelRatio,least)))); if (!w) return;
+  if (ctx.canvas.width!==w) ctx.canvas.width=ctx.canvas.height=w; else ctx.clearRect(0,0,w,w);
+  jobs.push([w,ctx,s.id,t,deg,elev,w/css*ink]);
+}
+function flush() {
+  if (!jobs.length) return; const cell=max(...jobs.map(j => j[0])), cols=Math.ceil(sqrt(jobs.length)); roomFor(cols*cell);
+  const copies=jobs.map(([w,...rest],i) => shoot(i%cols*cell,floor(i/cols)*cell,...rest)); jobs.length=0; develop(); for (const copy of copies) copy(); sheet.close();
+}
+function frame() {
+  if (open) { const s=open.s, t=frozen?frozen.t:clock-open.from, deg=frozen?.deg??s.deg+turnBy, elev=frozen?.elev??clamp((s.elev??3)+tiltBy,0,65); queue(big,s,t,deg,elev,1,1.5); queue(small,s,t,deg,elev,.7,2); }
+  else for (const c of cards) if (c.seen) { const f=frozen&&(!frozen.state||frozen.state===c.s.id)?frozen:null; queue(c.ctx,c.s,f?f.t:clock-c.from,f?.deg??c.s.deg,f?.elev??c.s.elev??3,.85,1); }
+  flush();
+}
+function tick(now) { if (before!==null&&playing&&!frozen) clock+=min(.1,(now-before)/1000); before=now; frame(); requestAnimationFrame(tick); }
+function theme() { document.documentElement.classList.toggle("dark",dark); $("theme").textContent=dark?"Light theme":"Dark theme"; }
+$("theme").onclick=() => { dark=!dark; theme(); }; $("pause").onclick=() => { playing=!playing; $("pause").textContent=playing?"Pause":"Play"; };
+theme(); $("note").remove();
+
+// Checking from the console: pose("waiting",2.5,30) freezes that state, pose(null,1) freezes all; play() resumes.
+window.pose=(state,seconds,degrees,elevation) => { frozen={ state, t:seconds, deg:degrees, elev:elevation }; frame(); };
+window.play=() => { frozen=null; };
+function lowest(id,t) { const s=byId[id]; draw(document.createElement("canvas").getContext("2d"),id,t,s.deg,3); let y=9,at=""; const v=V(0,0,0);
+  for (const m of s.asleep?[asleep[1],asleep[3]]:[meshes[1]]) for (let i=0;i<m.geometry.attributes.position.count;i+=3) { m.getVertexPosition(i,v).applyMatrix4(m.matrixWorld); if (v.y<y) { y=v.y; at=bones[m.geometry.attributes.skinIndex.getX(i)].name; } }
+  return [+y.toFixed(3),at]; }
+window.fawn={ frame, draw, lowest, cast, bone, V };
+requestAnimationFrame(tick);
+</script>
+</html>

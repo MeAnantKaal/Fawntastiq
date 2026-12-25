@@ -1,0 +1,57 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+static class UpdateTests
+{
+    public static bool Run(string[] args)
+    {
+        if(Upgrade.Ticket(args) is string id){
+            using var mutex=Mutex.OpenExisting(@"Local\DeskPair.Smoke."+id);
+            if(!Upgrade.Acknowledge(id,mutex))throw new Exception("Handoff failed");
+            using var signal=EventWaitHandle.OpenExisting(@"Local\Fawntastiq.TestReady."+id);
+            signal.Set();
+            mutex.ReleaseMutex();
+            return true;
+        }
+        if(args.Contains("--verify-release")){
+            var settings=JsonSerializer.Deserialize<Feed>(File.ReadAllBytes("ReleaseSettings.json"))!;
+            var release=settings.Verify(File.ReadAllBytes("release/update.json"));
+            release.ValidateFile("release/Fawntastiq.exe");
+            Console.WriteLine("Verified signed version "+release.Version+" for "+release.Repository+" size "+release.Size);
+            return true;
+        }
+        if(!args.Contains("--updater"))return false;
+        var path=Environment.ProcessPath!;
+        if(!path.EndsWith("Smoke.exe",StringComparison.OrdinalIgnoreCase))throw new Exception("Use the test apphost");
+        string ticket=Guid.NewGuid().ToString("N");
+        using var gate=new Mutex(true,@"Local\DeskPair.Smoke."+ticket);
+        byte[] data=File.ReadAllBytes(path);
+        var releaseInfo=new Release("test/repo","99.0.0","Example",data.Length,Convert.ToHexString(SHA256.HashData(data)));
+        using var key=ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var feed=new Feed(releaseInfo.Repository,Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        byte[] payload=JsonSerializer.SerializeToUtf8Bytes(releaseInfo);
+        byte[] signature=key.SignData(payload,HashAlgorithmName.SHA256);
+        byte[] Envelope()=>JsonSerializer.SerializeToUtf8Bytes(new{Payload=Convert.ToBase64String(payload),Signature=Convert.ToBase64String(signature)});
+        var item=feed.Verify(Envelope());
+        if((item with{Version="1.0"}).Newer || (item with{Version="1.0.0"}).Newer)throw new Exception("Equivalent base versions");
+        if(!item.Newer||(item with{Version="0.1.0"}).Newer)throw new Exception("Version ordering");
+        signature[0]^=1;
+        try{feed.Verify(Envelope());throw new Exception("Changed signature accepted");}catch(CryptographicException){}
+        string temp=path+"."+ticket+".stage";
+        void Copy(byte[] bytes,string file)=>item.Copy(new MemoryStream(bytes),file,new Progress<int>(),default).GetAwaiter().GetResult();
+        try{Copy(data[..^1],temp+".short");throw new Exception("Truncated update accepted");}catch(CryptographicException){}finally{File.Delete(temp+".short");}
+        Copy(data,temp);
+        string test=path+"."+ticket+".dummy";
+        File.WriteAllText(test,"original");
+        try{Upgrade.Replace(test,temp,ticket,()=>Task.FromException(new IOException("startup failed"))).GetAwaiter().GetResult();throw new Exception("No rollback");}catch(IOException){}
+        if(File.ReadAllText(test)!="original")throw new Exception("Rollback failed");
+        File.Delete(test);
+        using var restarted=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\Fawntastiq.TestReady."+ticket);
+        Upgrade.Install(item,temp,ticket).GetAwaiter().GetResult();
+        gate.ReleaseMutex();
+        if(!restarted.WaitOne(10000))throw new Exception("No start signal");
+        item.ValidateFile(path);
+        Console.WriteLine("Signature, truncation, version, rollback, running EXE replacement and restart passed");
+        return true;
+    }
+}

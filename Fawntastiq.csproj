@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>Fawntastiq</AssemblyName>
+    <Version Condition="'$(Version)' == ''">1.0.1</Version>
+    <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)=/Fawntastiq</PathMap>
+    <ApplicationIcon>Fawntastiq.ico</ApplicationIcon>
+  </PropertyGroup>
+  <PropertyGroup><PackNativeRelay Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true'">true</PackNativeRelay></PropertyGroup>
+  <ItemGroup><Compile Remove="Relay/**/*.cs;Tests/**/*.cs;design/**/*.cs" /></ItemGroup>
+  <ItemGroup>
+
+    <NativeComponent Include="portable/cloudflared.exe;Vendor/datachannel.dll;Vendor/DeskPairVideo.dll" />
+    <EmbeddedResource Include="Vendor/Fredoka-*.ttf;Vendor/Fredoka-OFL.txt" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Condition="'$(PackNativeRelay)' != 'true'" Include="@(NativeComponent)" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Condition="'$(PackNativeRelay)' == 'true'" Include="@(NativeComponent->'$(IntermediateOutputPath)%(Filename)%(Extension).br')" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Vendor/Fawn/*.fawn" LogicalName="fawn/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="ReleaseSettings.json" LogicalName="DeskPair.Release" />
+    <EmbeddedResource Include="portable/Cloudflare-LICENSE.txt;Vendor/libdatachannel-LICENSE.txt;Vendor/NOTICE.txt;Vendor/Tabler-LICENSE.txt" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup><PackageReference Include="NAudio.Wasapi" Version="2.2.1" /></ItemGroup>
+  <UsingTask TaskName="CompressComponent" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup><Source ParameterType="System.String" Required="true"/><Destination ParameterType="System.String" Required="true"/></ParameterGroup>
+    <Task>
+
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        using(var input=System.IO.File.OpenRead(Source))
+        using(var output=System.IO.File.Create(Destination))
+        using(var br=(System.IO.Stream)System.Activator.CreateInstance(System.Type.GetType("System.IO.Compression.BrotliStream, System.IO.Compression.Brotli",true),output,System.Enum.ToObject(System.Type.GetType("System.IO.Compression.CompressionLevel, System.IO.Compression",true),3)))
+            input.CopyTo(br);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Condition="'$(PackNativeRelay)' == 'true'" Name="PackComponents" BeforeTargets="PrepareForBuild" Inputs="%(NativeComponent.Identity)" Outputs="$(IntermediateOutputPath)%(NativeComponent.Filename)%(NativeComponent.Extension).br">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <CompressComponent Source="%(NativeComponent.Identity)" Destination="$(IntermediateOutputPath)%(NativeComponent.Filename)%(NativeComponent.Extension).br.tmp"/>
+    <Move SourceFiles="$(IntermediateOutputPath)%(NativeComponent.Filename)%(NativeComponent.Extension).br.tmp" DestinationFiles="$(IntermediateOutputPath)%(NativeComponent.Filename)%(NativeComponent.Extension).br" />
+  </Target>
+</Project>
+

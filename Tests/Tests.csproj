@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+ <PropertyGroup>
+  <OutputType>Exe</OutputType>
+  <TargetFramework>net10.0</TargetFramework>
+  <ImplicitUsings>enable</ImplicitUsings>
+  <Nullable>enable</Nullable>
+ </PropertyGroup>
+<ItemGroup><Compile Remove="Smoke/**/*.cs;Signals/**/*.cs;Playground/**/*.cs"/><Compile Include="../Link.cs;../Tunnel.cs;../Components.cs"/><EmbeddedResource Include="../portable/cloudflared.exe" LogicalName="cloudflared.exe"/></ItemGroup></Project>
+
+
+
+

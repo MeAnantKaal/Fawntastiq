@@ -1,0 +1,244 @@
+Fawntastiq for Windows x64
+
+Remote desktop that asks first. See another PC or control it, once the
+person there approves. No account and no sign-up.
+
+Use Fawntastiq-Portable.exe for portable use or Fawntastiq-Setup.msi to install
+for your Windows account. Close any running copy first. Open the installed
+copy from Start. Use the same app version on both PCs.
+The app caches its bundled components in your Windows user profile.
+
+Internet is the default for PCs in different places. After approval,
+Fawntastiq opens an encrypted Cloudflare tunnel. If that cannot be set up,
+it tries a direct WebRTC connection instead. While WebRTC is in use, a
+Cloudflare backup is prepared in the background and the title shows Backup
+ready. A failed path can briefly freeze the last frame and pause input.
+A silent stall takes longer to detect than a closed connection.
+View or control approval stays in effect. Two minutes without a route ends
+the session. There is no time limit on a working session.
+
+Click Auto on the viewer toolbar and select Native for the original
+screen size up to 2560 x 1440. Larger screens scale to fit. Open the menu
+again and choose Frame rate > 60 FPS for the smoothest motion. Both choices survive
+route changes. Select Auto and set Frame rate to Auto to restore adaptive settings.
+
+Use this version on both PCs. Supported NVIDIA, Intel and AMD drivers
+can accelerate video encoding. Larger streams also try GPU decoding. Software H.264 and JPEG are fallbacks.
+Bitrate adapts even with a fixed resolution. Hover over the numbers
+to see the codec, video bitrate and MB of video received.
+Actual FPS depends on the PCs, screen activity and network.
+
+The toolbar shows the active route, permission, received image size,
+decoded frames per second and round-trip latency in milliseconds. FPS
+can fall on an idle desktop because repeated frames are skipped.
+
+Devices and history
+
+Paste an ID with Ctrl+V and press Enter. After connecting, the PC appears
+in Devices. Click the star to pin it or use the three dots to give it a
+nickname. Choose View only or Remote control before clicking a saved PC.
+The other person still approves each new session.
+
+Devices shows favorites and five other recent PCs. Check status asks up
+to five known PCs whether they are available. No reply can mean paused
+or unreachable. Internet checks use the same public signaling service as
+connection requests. The Windows PC name is sent after session approval.
+Nicknames stay local. History stores up to 100 completed sessions here.
+Clear removes history. Remove device also removes the nickname and
+favorite while keeping the verified key for future identity checks.
+
+For a trusted LAN, open Settings on both PCs, enable Local network only and save. Turn it off on both to return to Internet mode.
+This skips the external services and uses local multicast and direct TLS.
+Some guest networks and firewalls prevent local discovery.
+
+1. Enter the other PC's five-digit ID and choose View only or Remote control.
+2. Click Connect. Compare the caller key on both screens with the person
+   you trust before approving. Decline unexpected requests. Short IDs may
+   overlap and never replace consent.
+3. Request control asks for mouse and keyboard access during viewing.
+   The host can grant, decline or revoke access. Switch to view only
+   releases control without disconnecting.
+4. Click Stop sharing or Disconnect to end. Ctrl + Alt + F10 also stops
+   sharing when shown. F11 toggles full screen.
+
+Session tools
+
+Both PCs must use this version. Use the icons on the viewer toolbar. On the
+sharing PC use the buttons on the sharing screen.
+
+- Type a message in Chat and press Enter. Each message shows its time.
+  Chat stays in this session.
+- Send one file or folder at a time. Drop it on the viewer or paste it in
+  Files. The other person chooses Accept or Decline. Received items go to
+  Downloads\Fawntastiq, and Open folder takes you there.
+- Both people must enable text, images or audio. New copied text may
+  include passwords. PC audio includes notifications and other apps.
+- The host can allow additional displays. Choose one from the monitor
+  icon on the viewer. Turning permission off returns to the main screen.
+- The monitor icon also saves a PNG screenshot. Use the zoom and pen icons
+  to zoom or annotate. Middle-drag to pan. Press Esc to leave drawing mode.
+  The host can clear or disable marks.
+- During control, Alt + Tab and the Windows key go to the remote PC while
+  the pointer is over its screen. Move the pointer onto the toolbar or out
+  of the window to use them on your own PC.
+- Keep shortcuts local in the keyboard menu leaves Ctrl, Alt, Alt + Tab and
+  Windows shortcuts on your PC. Ctrl + Alt + Del and Windows + L always
+  act on your own PC.
+- In full screen move to the top edge to bring back the toolbar.
+- After switching routes, re-enable clipboard, audio and extra displays.
+  Accepted transfers resume during automatic recovery.
+
+If the sharing PC shows its lock screen or a Windows admin prompt, the
+viewer says so and the picture returns once it is closed. Nothing can be
+typed or clicked on those screens from the other PC.
+
+Protected Windows prompts, programs run as administrator and some
+shortcuts are outside Fawntastiq's control. Remote control lets the other
+person use your apps and modify files.
+
+Internet mode needs ntfy.sh for signed signaling. Request metadata can be
+public. WebRTC uses Google STUN for address discovery and exposes network
+addresses to your peer. The Cloudflare fallback sees connection metadata.
+Providers have usage limits and may be unavailable. The home pause button
+blocks incoming requests until resumed or restarted. Fawntastiq remembers
+your local Windows identity key and connected peers' public keys.
+
+Run Fawntastiq.exe --licenses to see the bundled library notices.
+
+
+
+
+Update both PCs to this version. In the quality menu choose Standard
+for daily use, Text for reading or Motion for smoother video. Manual
+FPS takes priority. During control the local pointer follows your
+mouse immediately. In view only you see the host pointer.
+
+Security and privacy
+
+Fawntastiq remembers the key for each connected ID. Confirm who is
+calling on first contact. A matching key does not grant access. A changed
+key stops the connection. Block an ID on the request screen or manage
+blocked IDs under Privacy on the home screen.
+
+When sharing, use the shield for keyboard and mouse permissions and the
+folder for file permissions.
+Each file still needs acceptance. Clipboard text and audio require both
+people to opt in. Pause sharing blanks the viewer, stops new capture and
+cancels transfers. Anything already seen or saved stays with the viewer.
+Resume starts in view only. Enable clipboard and audio again if needed.
+
+Both screens show elapsed time. To end sharing immediately, use the
+shortcut beside the host timer (Ctrl + Alt + F10, or F9 with the same
+modifiers if F10 is busy). If both are busy, click Stop sharing.
+
+Settings and everyday use
+
+Open the gear beside Devices for Settings. Choose Cream or Cocoa and save. Minimize the home window to put Fawntastiq in
+the Windows system tray. Click the icon to restore, or right-click for
+Copy ID and Exit. Closing the home window exits the app. The copy
+button beside Your ID also works directly from the home screen.
+
+Incoming requests restore the approval window and play the Windows
+notification sound if enabled. The Windows sound scheme and volume
+apply. Starting Fawntastiq at sign-in is optional and off by default.
+Keep the EXE in a stable location. Disable startup before moving it,
+then enable it again from the new location. Launching at sign-in
+does not grant access.
+
+Fawntastiq remembers the home position, device list visibility, and the
+viewer window size and position on this PC. It fits restored windows
+to the available desktop. Each saved remote PC remembers its own
+quality preset, FPS limit and Standard, Text or Motion choice. New PCs
+start on Auto. Removing a saved PC removes its quality preferences.
+
+During an approved session, Fawntastiq asks Windows to prevent automatic
+system sleep by default. Display timeout and manual sleep still work.
+Turn this off in Settings if you prefer. Settings stay in
+%LOCALAPPDATA%\DeskPair alongside the local connection list.
+
+Connection health and picture quality
+
+Home shows Offline when Windows reports no connection and Retrying
+when Fawntastiq cannot reach the request service. Hover over the label
+for details. After a session you initiated, Reconnect requests the
+same mode from that ID. The other PC still has to approve.
+
+Hover over the dot beside the viewer route for connection health.
+It uses round-trip time and how much that time varies. Green is good,
+amber is fair, red is poor, and gray means a measurement is pending.
+Changing adapters refreshes signaling and checks the active connection.
+If a route fails, recovery still depends on a working network and a
+reachable peer. The two-minute outage limit still applies.
+
+Cloudflare is tried first. Recent routes adjust how long to wait for a
+WebRTC fallback. No network addresses are stored for this preference.
+
+Fawntastiq sharpens downscaled frames on supported presets and can send
+one higher-quality still after about a second without visual changes.
+Large stills and congested links skip this extra update. Auto can
+temporarily reduce color precision on slow links. Frame scheduling
+limits catch-up bursts. Wheel events are spread over short intervals
+for smoother scrolling in applications that support partial steps.
+
+Productivity and devices
+
+Use the same release on both PCs (protocol v12). Press F1 for shortcuts
+or use the keyboard icon. The monitor menu's Save screenshot saves
+the current remote frame as a PNG on the viewer PC.
+
+Drop one file or folder on the viewer or in Files. Ctrl + V in
+Files also accepts one copied file or folder. Accept saves to
+Downloads\Fawntastiq, with a number added when the name already exists.
+Fawntastiq stages folders temporarily on disk. Allow extra space for a
+copy on the sender and two copies on the receiver. Supported folders
+have at most 10,000 entries and 60 nested levels. Links, junctions,
+reserved names and existing destination folders are refused.
+
+An accepted transfer resumes during automatic recovery in the same
+approved session, provided both ends still have the transfer open.
+Cancel, privacy pause, disabling transfers or ending the session
+discards partial data. Send a new offer after a manual reconnect.
+
+Each person can enable Sync text and Share images separately in
+the sharing panel. Only newly copied items are shared after mutual consent.
+Text over 65,536 UTF-8 bytes shows a warning. Images are limited to
+8 MB as PNG, 12 megapixels and 8192 pixels per side.
+
+Search Devices by PC name, nickname, group or ID. Click a device once
+to request a session. Use the three dots to set its group and write
+private notes. Hover over the row for its last confirmed appearance.
+Check status refreshes last seen when a signed reply arrives.
+
+Open Groups beside search to filter the list or import and export
+favorites. A favorites JSON file includes IDs, public keys, PC names,
+nicknames and groups. Notes, history, blocks and permissions stay local.
+Use only trusted files. Import skips blocked or conflicting IDs and
+preserves local entries. Verify each new contact before approval.
+
+Session privacy and reports
+
+Open Privacy > Session privacy to opt into any of these local settings.
+
+- Clear the last received clipboard item on disconnect if you haven't
+  copied anything else. Windows clipboard history is unaffected.
+- Keep up to 100 completed file and folder names per session. Switching
+  this off removes the saved names. Favorites exports omit them.
+- Show a reminder on the sharing bar every 15 minutes.
+- Keep a local diagnostic log of timestamps and fixed event codes.
+  View log shows the latest 16 events. The log resets at about 64 KB.
+  Switching logging off removes the file. Fawntastiq never uploads it.
+
+The host bar shows session data and available permissions. Hover over
+the viewer timer for permissions and total data. Select a History row
+for duration, routes, average FPS, upload and download totals. These
+are application bytes for active streams, excluding transport overhead,
+signaling and standby traffic. The host counts acknowledged frames and
+the viewer counts displayed frames. Paused time counts toward duration.
+
+Only one regular copy runs per Windows session. Use the tray icon if
+already running. A signed request with an incompatible supported version
+shows an update notice. Older clients may still time out silently.
+Use matching builds. On startup Fawntastiq removes abandoned app settings,
+connection list and runtime extraction temporary files over an hour old.
+Check your chosen download directory for partial files after a crash.
+

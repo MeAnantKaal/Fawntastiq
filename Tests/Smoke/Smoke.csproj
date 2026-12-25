@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <StartupObject>Smoke</StartupObject><DefineConstants>$(DefineConstants);SMOKE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Lan.cs;../../Mailbox.cs;../../Fawn.cs;../../FawnView.cs;../../Frames.cs;../../Controls.cs;../../ThemeControls.cs;../../Sessions.cs;../../Home.cs;../../Updates.cs;../../UpdateWindow.cs;../../Maintenance.cs;../../SessionReport.cs;../../DirectoryTools.cs;../../Productivity.cs;../../Transfers.cs;../../Reliability.cs;../../Conveniences.cs;../../Privacy.cs;../../ConnectionBook.cs;../../Devices.cs;../../Sharing.cs;../../Viewer.cs;../../SystemKeys.cs;../../ChatView.cs;../../Icons.cs;../../IconData.cs;../../ViewerBar.cs;../../Link.cs;../../Tunnel.cs" />
+  
+  <Compile Include="../../SessionTools.cs;../../ViewerTools.cs;../../SessionAudio.cs;../../Video.cs;../../AdaptiveQuality.cs;../../Standby.cs;../../PathProbe.cs;../../Recovery.cs;../../Components.cs;../../RtcStream.cs;../../Direct.cs" />
+  <EmbeddedResource Include="../../Vendor/Fawn/*.fawn" LogicalName="fawn/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../Vendor/Fredoka-*.ttf;../../Vendor/Fredoka-OFL.txt" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../Vendor/DeskPairVideo.dll" LogicalName="DeskPairVideo.dll" />
+  <EmbeddedResource Include="../../Vendor/datachannel.dll" LogicalName="datachannel.dll"/>
+  <EmbeddedResource Include="../../portable/cloudflared.exe" LogicalName="cloudflared.exe"/>
+  </ItemGroup>
+  <ItemGroup><PackageReference Include="NAudio.Wasapi" Version="2.2.1" /></ItemGroup>
+</Project>
+
+
+
+
+
+

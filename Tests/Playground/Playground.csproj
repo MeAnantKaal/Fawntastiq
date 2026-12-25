@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <StartupObject>Playground</StartupObject>
+    <AssemblyName>Fawntastiq.Playground</AssemblyName>
+    <ApplicationIcon>../../Fawntastiq.ico</ApplicationIcon>
+    <DefineConstants>$(DefineConstants);PLAYGROUND</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Never include system desktop, input injection, audio capture or the real link implementation. -->
+    <Compile Include="../../*.cs" Exclude="../../Desktop.cs;../../SessionAudio.cs;../../Link.cs" />
+    <EmbeddedResource Include="../../Vendor/Fredoka-*.ttf;../../Vendor/Fredoka-OFL.txt" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../Vendor/Fawn/*.fawn" LogicalName="fawn/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../Vendor/DeskPairVideo.dll" LogicalName="DeskPairVideo.dll" />
+  </ItemGroup>
+</Project>
