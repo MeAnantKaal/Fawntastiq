@@ -38,11 +38,11 @@ sealed partial class Home
             if (!version.Newer) { Notice("You have the latest release."); return; }
             if (!manual)
             {
-                if (options.SkipVersion == version.Version || offeredVersion == version.Version || mail is Lan || !options.AutoUpdate) return;
+                if (options.SkipVersion == version.Id || offeredVersion == version.Id || mail is Lan || !options.AutoUpdate) return;
                 if (!Visible) { Announce(version.Version); return; }
                 if (!Enabled) return;
             }
-            offeredVersion = version.Version;
+            offeredVersion = version.Id;
             OfferUpdate(feed, version);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -100,7 +100,7 @@ sealed partial class Home
         {
             c.SetBounds(x, y + top, w, h); c.Font = Face(size, bold); f.Controls.Add(c);
         }
-        Add(new Label { Text = "Fawntastiq " + version.Version + " is available", ForeColor = Apricot }, 22, 20, 408, 36, 22, true);
+        Add(new Label { Text = version.SameVersion ? "A newer " + version.Version + " is available" : "Fawntastiq " + version.Version + " is available", ForeColor = Apricot }, 22, 20, 408, 36, 22, true);
         Add(new Label { Text = $"Installed {Feed.Current}     /     {version.Size / 1048576d:0.#} MB     /     GitHub Releases", ForeColor = Muted }, 23, 61, 405, 25, 14);
         Theme.Field(f, new FawnText { Text = version.Notes.ReplaceLineEndings(), ReadOnly = true, TabStop = false, Multiline = true,
             Font = Face(15), AccessibleName = "Release notes" },24,96 + top,400,102);
@@ -121,7 +121,7 @@ sealed partial class Home
         var later = ActionButton("Later", f.Close, false, 90, 44);
         var skip = ActionButton("Skip version", () =>
         {
-            options.SkipVersion = version.Version;
+            options.SkipVersion = version.Id;
             if (options.Save(optionsPath)) f.Close(); else status.Text = "Cannot save this preference. Check local storage.";
         }, false, 126, 44);
         var now = ActionButton("Update now", () => { }, true, 154, 44);

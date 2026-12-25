@@ -22,6 +22,9 @@ sealed record Feed(string Repository, string PublicKey)
             return new(v.Major, v.Minor, v.Build);
         }
     }
+    // Tells rebuilds of one version apart. It is the fourth part of the file version and isn't shown.
+    public static int CurrentBuild =>
+        System.Version.TryParse(typeof(Feed).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version, out var v) ? Math.Max(0, v.Revision) : 0;
     public static string DisplayVersion => Current.ToString(Current.Build == 0 ? 2 : 3);
     sealed record Envelope(string Payload, string Signature);
     public Release Verify(byte[] bytes)
@@ -34,7 +37,7 @@ sealed record Feed(string Repository, string PublicKey)
         if (!key.VerifyData(payload, Convert.FromBase64String(envelope.Signature), HashAlgorithmName.SHA256)) throw new CryptographicException();
         var item = JsonSerializer.Deserialize<Release>(payload) ?? throw new InvalidDataException();
         if (item.Repository != Repository || !Version.TryParse(item.Version, out var v) || v.Revision != -1 || v.ToString() != item.Version ||
-            item.Size is <= 0 or > 536870912 || item.Notes is not { Length: > 0 and <= 3000 } || item.Sha256 is not { Length: 64 } || !item.Sha256.All(char.IsAsciiHexDigit)) throw new InvalidDataException();
+            item.Size is <= 0 or > 536870912 || item.Build < 0 || item.Notes is not { Length: > 0 and <= 3000 } || item.Sha256 is not { Length: 64 } || !item.Sha256.All(char.IsAsciiHexDigit)) throw new InvalidDataException();
         return item with { SignedManifest = bytes };
     }
     static readonly HttpClient client = new(new SocketsHttpHandler { UseCookies = false, MaxAutomaticRedirections = 5, ConnectCallback = Connect }) { Timeout = Timeout.InfiniteTimeSpan };
@@ -90,14 +93,21 @@ sealed record Release(string Repository, string Version, string Notes, long Size
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public byte[]? SignedManifest { get; init; }
-    public bool Newer
+    public int Build { get; init; }
+    // What "Skip version" remembers, so a later build of a skipped version is offered again.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Id => Build > 0 ? Version + "+" + Build : Version;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SameVersion => Numbers == Feed.Current;
+    System.Version Numbers
     {
         get
         {
             var v = System.Version.Parse(Version);
-            return new System.Version(v.Major, v.Minor, Math.Max(0, v.Build)) > Feed.Current;
+            return new(v.Major, v.Minor, Math.Max(0, v.Build));
         }
     }
+    public bool Newer => Numbers > Feed.Current || SameVersion && Build > Feed.CurrentBuild;
     public async Task Copy(Stream input, string path, IProgress<int> progress, CancellationToken ct)
     {
         await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);

@@ -34,6 +34,10 @@ static class UpdateTests
         byte[] Envelope()=>JsonSerializer.SerializeToUtf8Bytes(new{Payload=Convert.ToBase64String(payload),Signature=Convert.ToBase64String(signature)});
         var item=feed.Verify(Envelope());
         if((item with{Version="1.0"}).Newer || (item with{Version="1.0.0"}).Newer)throw new Exception("Equivalent base versions");
+        // A rebuild of the running version is offered only when its build number is higher.
+        var same=item with{Version=Feed.Current.ToString(3)};
+        if((same with{Build=Feed.CurrentBuild}).Newer||!(same with{Build=Feed.CurrentBuild+1}).Newer)throw new Exception("Build ordering");
+        if((same with{Version="0.1.0",Build=999}).Newer)throw new Exception("Old version with a high build");
         if(!item.Newer||(item with{Version="0.1.0"}).Newer)throw new Exception("Version ordering");
         signature[0]^=1;
         try{feed.Verify(Envelope());throw new Exception("Changed signature accepted");}catch(CryptographicException){}

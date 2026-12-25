@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Fawntastiq" Manufacturer="Fawntastiq" Version="$(var.AppVersion)"
            UpgradeCode="C125E6F1-1EC9-4BFD-90D8-25EBA13B14ED" Scope="perUser" InstallerVersion="500">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Fawntastiq is already installed." Schedule="afterInstallInitialize" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Fawntastiq is already installed." Schedule="afterInstallInitialize" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="none" />
     <Icon Id="AppIcon.exe" SourceFile="Fawntastiq.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.exe" />

@@ -83,7 +83,9 @@ try {
     }
     dotnet publish Fawntastiq.csproj -c Release -r win-x64 --self-contained true "-p:Version=$Version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:NuGetAudit=false -o $dir
     if($LASTEXITCODE -ne 0){throw 'Build failed. Do not publish.'}
-    $metadata=[ordered]@{Repository=$Repository;Version=$Version;Notes=$Notes;Size=(Get-Item $exe).Length;Sha256=(Get-FileHash $exe -Algorithm SHA256).Hash}
+    $build=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FilePrivatePart
+    if($Publish -and $last -and $last.Version -eq $Version -and $build -le [int]$last.Build){throw 'Raise BuildNumber in Fawntastiq.csproj, or installed copies will not see this rebuild.'}
+    $metadata=[ordered]@{Build=$build;Repository=$Repository;Version=$Version;Notes=$Notes;Size=(Get-Item $exe).Length;Sha256=(Get-FileHash $exe -Algorithm SHA256).Hash}
     $data=[Text.Encoding]::UTF8.GetBytes(($metadata|ConvertTo-Json -Compress))
     $signature=$key.SignData($data,[Security.Cryptography.HashAlgorithmName]::SHA256)
     if(!$key.VerifyData($data,$signature,[Security.Cryptography.HashAlgorithmName]::SHA256)){throw 'Signing failed.'}
