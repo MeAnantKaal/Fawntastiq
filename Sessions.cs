@@ -77,6 +77,10 @@ sealed partial class Home
             BringBack();
         }
         RememberHome();
+        // Nobody watching this screen remotely may answer a trust question left open here.
+        if (request != null) trustPrompt?.Close();
+        trustedPeer = false;
+        string trustedBy = "";
         identityAlert = null; allowMouse = allowKeys = allowFiles = true;
         using var cancel = life = new CancellationTokenSource();
         var ct = cancel.Token;
@@ -91,17 +95,19 @@ sealed partial class Home
         DateTimeOffset started = default;
         long ticks = 0;
         Task Send(string kind, string value = "") => mail.Send(identity.Make(kind, id, token, value), ct);
+        // Whether this PC lets that one in without asking.
         bool Trusted(Signal peer) =>
             !paused && !book.Unreadable && !book.StorageError && !book.IsBlocked(id) &&
             identity.Known(id) && identity.Matches(peer) &&
             book.Find(id) is { Imported: false } pc && pc.PublicKey == peer.Key &&
-            pc.TrustedPair == identity.Public + "." + peer.Key;
-        // Each proof is a signed signal bound to this token, host, mode and ephemeral key.
+            pc.UnattendedPair == identity.Public + "." + peer.Key;
+        // Each proof is a signed signal bound to this token, host, mode and ephemeral key, so only the
+        // trusted PC itself can answer. The "2." marks one-way trust, which older builds never accept.
         async Task<bool> ConfirmPair(Signal incoming)
         {
             if (!Trusted(incoming)) return false;
             State("Checking trusted device", "Verifying both PCs", id);
-            string nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            string nonce = "2." + Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(5000);
             try
@@ -124,7 +130,10 @@ sealed partial class Home
             if (!book.Favorites.Any() && !book.Recent.Any()) showBook = true;
 #endif
             started = DateTimeOffset.UtcNow; sessionStart = ticks = Environment.TickCount64;
-            book.Connected(peer, started);
+            var saved = book.Connected(peer, started);
+            // They told us they trust this PC. Offer the same in return, once the viewer is up.
+            if (request == null && trustedBy == peer.Key && !IsTrusted(saved) && !saved.NoTrustPrompt)
+                BeginInvoke(() => OfferTrust(saved));
             availability.Remove(id); pendingChecks.Remove(id);
             usage = new Usage(); transfers = []; nextReminder = ticks + 900000; Diagnostics.Add(EventCode.Connected);
             established = true; KeepAwake(true);
@@ -166,7 +175,7 @@ sealed partial class Home
                             else
                             {
                                 viewer = NewViewer(mode);
-                                viewer.OnName(RecordName);
+                                viewer.OnName(RecordName); viewer.OnAdapters(RecordAdapters);
                                 viewer.FormClosed += (_, _) => StopSession();
                                 Hide(); viewer.Show();
                             }
@@ -247,6 +256,7 @@ sealed partial class Home
                 bool paired = await ConfirmPair(request);
                 ct.ThrowIfCancellationRequested();
                 if (paused || book.IsBlocked(id)) return;
+                trustedPeer = paired;
                 if (paired) allowFiles = false;
                 else
                 {
@@ -315,18 +325,30 @@ sealed partial class Home
                 using var rsa = RSA.Create(2048);
                 string kind = mode ? "control" : "view";
                 string ephemeral = Convert.ToBase64String(rsa.ExportSubjectPublicKeyInfo());
-                await Send(kind, ephemeral);
+                var ask = identity.Make(kind, id, token, ephemeral);
+                await mail.Send(ask, ct);
+                // A sleeping PC never saw that. Wake it and repeat the same request until it answers;
+                // one that did hear it ignores the repeats.
+                using var answered = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                if (book.Find(id) is { Adapters.Count: > 0 } asleep)
+                {
+                    SendWake(asleep.Adapters);
+                    _ = Repeat(ask, asleep.Adapters, answered.Token);
+                }
                 bool answeredTrust = false;
                 bool attempted = false;
                 Signal reply;
                 while (true)
                 {
                     reply = await inbox.Reader.ReadAsync(ct);
+                    answered.Cancel();
                     if (peerKey != "" && reply.Key != peerKey) continue;
-                    if (reply.Kind == "trust-check" && !answeredTrust && !accepted && reply.Payload.Length == 64)
+                    bool oneWay = reply.Payload.Length == 66 && reply.Payload.StartsWith("2.", StringComparison.Ordinal);
+                    if (reply.Kind == "trust-check" && !answeredTrust && !accepted && (oneWay || reply.Payload.Length == 64))
                     {
-                        answeredTrust = true;
-                        await Send("trust-proof", Trusted(reply) ? reply.Payload + "." + reply.Key + "." + kind + "." + ephemeral : "manual");
+                        answeredTrust = true; trustedBy = reply.Key;
+                        // Older hosts expect both sides to have opted in.
+                        await Send("trust-proof", oneWay || Trusted(reply) ? reply.Payload + "." + reply.Key + "." + kind + "." + ephemeral : "manual");
                         continue;
                     }
                     if (reply.Kind == "offer" && !attempted && mail is not Lan && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DESKPAIR_RELAY")))
@@ -376,7 +398,7 @@ sealed partial class Home
                 book.Finish(new Visit(id, started, Math.Max(0, (Environment.TickCount64 - ticks) / 1000), request != null, mode, usage.Routes, usage.Sent, usage.Received, usage.Frames, options.RememberFiles ? transfers : null, usage.InitialControl, usage.ModeChanges));
             }
             KeepAwake(false); duration.Stop(); sessionTime = null;
-            hostTools?.Dispose(); hostTools = null;
+            hostTools?.Dispose(); hostTools = null; trustedPeer = false;
             interruptTunnel = null; adaptive = false; life = null; inbox = null;
             if (!closing && !IsDisposed && !shutdown.IsCancellationRequested)
             {
@@ -385,6 +407,23 @@ sealed partial class Home
                 if (recenter) RestoreHome();
             }
         }
+    }
+    internal Action<IReadOnlyList<string>> SendWake = Wake.Send;
+    internal TimeSpan WakeRetry = TimeSpan.FromSeconds(5);
+    async Task Repeat(Signal request, IReadOnlyList<string> adapters, CancellationToken ct)
+    {
+        try
+        {
+            // A signed request is only accepted for 90 seconds, well past the time allowed to answer.
+            while (true)
+            {
+                await Task.Delay(WakeRetry, ct);
+                SendWake(adapters);
+                try { await mail.Send(request, ct); }
+                catch (Exception e) when (e is HttpRequestException or IOException) { }
+            }
+        }
+        catch (OperationCanceledException) { }
     }
     async Task NotifyCancel(Signal notice)
     {

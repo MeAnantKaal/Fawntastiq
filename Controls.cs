@@ -379,6 +379,7 @@ class FawnWindow : Form
             maximize.Invalidate();
         }
     }
+    protected virtual void CloseByUser() => Close();
     void ToggleSize()
     {
         if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
@@ -403,7 +404,7 @@ class FawnWindow : Form
             Controls.Add(button);
             return button;
         }
-        var close = CaptionButton("Close", "close", Close);
+        var close = CaptionButton("Close", "close", CloseByUser);
         if (Modal && CancelButton == null) CancelButton = close;
         if (MaximizeBox) maximize = CaptionButton("Maximize", "maximize", ToggleSize);
         if (MinimizeBox) CaptionButton("Minimize", "minimize", () => WindowState = FormWindowState.Minimized);

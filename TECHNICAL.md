@@ -2,18 +2,18 @@
 
 **Remote desktop for Windows that asks first.** One small app and a five-digit ID let you see another PC or take control of it, once the person there says yes. No account, no sign-up and nothing you have to install.
 
-- **You decide.** Every new connection needs approval unless both people chose to trust each other. View only is the default.
+- **You decide.** Every new connection needs your approval unless you chose to trust that PC. View only is the default.
 - **Sharp and smooth.** Up to 2560 x 1440 at up to 120 FPS, with hardware encoding where the graphics driver supports it.
 - **More than a picture.** Files and folders, chat, annotations, clipboard, PC sound and multiple displays.
 - **Friendly.** Light and dark themes, a toolbar you can trim and an animated fawn that reacts to what is happening.
 
 See [the quick guide](portable/Read-me.txt) for the two-PC workflow. The text for the public download page is in [GitHub-Readme.md](GitHub-Readme.md).
 
-## Session controls in 1.0.1
+## Session controls in 1.0.2
 
 Physical input on the host releases held remote keys and buttons and takes priority until two seconds of inactivity. The host can revoke control or stop sharing at any time.
 
-After an approved connection, right-click the saved PC on each device and choose Trust this device. This grants reciprocal viewing and control without a new prompt while the app is available. Each new session still verifies the saved keys and a fresh signed challenge. File offers start disabled for automatic approvals. Revoke trust in either device editor or block or remove the device. Stop an active session separately.
+Trust is one-way. After an approved connection, use the shield beside a saved PC to let it view and control this PC without a prompt while the app is running. When that PC next connects, it is told and invited to trust back. With trust both ways, neither side has to approve. Trust saved by earlier builds only worked when both sides had given it, so it must be set again. Each new session still verifies the saved keys and a fresh signed challenge. File offers start disabled for automatic approvals. Revoke trust in either device editor or block or remove the device. Stop an active session separately.
 
 The viewer toolbar settings (sliders icon) control automatic hiding and individual tools. Move to the top edge to reveal the bar. Double-click in view-only mode or press F11 for full screen. Ctrl + Shift + 1 through 5 select pointer, laser, pen, arrow and ellipse. Ctrl + Shift + 0 clears annotations.
 
@@ -101,19 +101,19 @@ The home screen uses Cream or Cocoa, with an animated fawn beside your five-digi
 
 Install the same build on both PCs. The chevron hides the viewer toolbar and leaves a small arrow at the top center to reopen it. Chat opens separately. The folder opens transfers, the clipboard, picture and speaker buttons switch text, image and sound sharing, and the host shield opens keyboard, mouse, display and drawing permissions. The monitor menu selects a display and the camera button saves a screenshot. The power button leaves the session. The sun or moon button switches between light and dark. Zoom, annotations and keyboard shortcuts have separate toolbar icons. F11 toggles full screen. Move the pointer to the top edge to reveal the bar.
 
-- Clipboard and PC sound require both people to opt in. Newly copied plain text up to 64 KiB and images have separate sharing controls. Windows WASAPI captures the default output mix, including notifications, and sends 16 kHz mono PCM over the approved session. The microphone is never selected. Chat stays in the window for the session.
+- Clipboard sharing requires both people to opt in. For PC sound, the viewer asks with the speaker button and the host answers once per session (a trusted PC is not asked). Incoming chat opens the chat window without taking the keyboard. Newly copied plain text up to 64 KiB and images have separate sharing controls. Windows WASAPI captures the default output mix, including notifications, and sends 48 kHz stereo AAC at 128 kbit/s through the codec built into Windows (16 kHz mono PCM to older builds) over the approved session. The microphone is never selected. Chat stays in the window for the session.
 - Choose a file or drop a file or folder on the viewer or the Files panel. The recipient chooses Accept or Decline. Each 48 KiB chunk is acknowledged. Cancellation deletes the partial file. Fawntastiq does not launch received files.
 - The primary display is the default. The host can allow display switching and revoke it. Secondary displays use GDI capture. The arrow, ellipse, pen and laser appear on a click-through host overlay. The host can clear or disable marks. Escape or right-click returns the viewer to normal pointer mode.
 - Zoom ranges from 25 to 400 percent. Middle-drag pans at fixed zoom. Original size means one image pixel per viewer pixel. Select Original in the quality menu for the full source resolution up to the streaming cap.
 - During control, a keyboard hook sends Alt + Tab, the Windows key, Alt + Esc and Ctrl + Esc to the remote PC while the pointer is over its screen. Keep shortcuts on this PC leaves those and Ctrl, Alt and function shortcuts on the viewer. Ctrl + Alt + Del and Windows + L stay local.
 - A locked host or an admin prompt cannot be captured. The viewer shows a notice and the picture returns afterwards.
 - The app checks for updates at startup and every four hours. In the tray it shows a notification.
-- A route change preserves chat, quality and base access. For privacy, clipboard sync, audio and extra display access reset. Accepted transfers resume from the saved offset during automatic recovery.
+- A route change preserves chat, quality and base access. What both people were sharing (clipboard, images and sound) resumes by itself. For privacy, extra display access resets, and pausing clears all sharing. Accepted transfers resume from the saved offset during automatic recovery.
 - Test with `dotnet run --project Tests/Smoke -c Release -- --tools`. The test uses generated files, an in-memory clipboard per peer, synthetic audio and simulated monitors.
 
 ## Devices and history
 
-The home screen lists favorites, followed by the five most recently connected unpinned PCs and older devices. Choose View only or Remote control before clicking a device. Requests require approval unless both PCs have enabled trust. A star pins a PC. Use the three dots or right-click to set a local nickname, check availability or remove the entry. Removing it clears its history and keeps the existing identity pin for ID conflict checks.
+The home screen lists favorites, followed by the five most recently connected unpinned PCs and older devices. Choose View only or Remote control before clicking a device. Requests require approval unless the PC being connected to trusts the caller. A star pins a PC. Use the three dots or right-click to set a local nickname, check availability or remove the entry. Removing it clears its history and keeps the existing identity pin for ID conflict checks.
 
 The app exchanges the Windows computer name inside an approved stream. Names, private nicknames, favorites, last connection times and the last 100 completed sessions are stored in `%LOCALAPPDATA%\DeskPair\connections.json`. History shows who shared their screen, the local start time and the duration including recovery. Each PC records confirmed access and mode switches. Older entries show the requested mode only. Select a session for connection routes and details. Declines and failed attempts are omitted. Previously verified peer files supply IDs and approximate last connection dates on first use. Previously unrecorded sessions are not recreated.
 
@@ -144,7 +144,7 @@ modifiers if F10 is busy). If both are busy, click Stop sharing.
 
 Open the gear beside Devices for Settings. Select the moon or sun after Pause on the home screen to switch themes instantly. The choice saves automatically. Minimize the home window to put Fawntastiq in
 the Windows system tray. Click the icon to restore, or right-click for
-Copy ID and Exit. Closing the home window exits the app. The copy
+Copy ID and Exit. Starting the app again while it is running brings up its window. Open Fawntastiq when I sign in starts it in the tray, and trusting a PC offers to turn that on. PCs that have connected before are sent a Wake-on-LAN packet when you connect again from the same network; the sleeping PC needs wake on network enabled in its firmware and adapter settings, and a lock screen after waking cannot be captured. Closing the home window also keeps the app running in the tray; clear Keep running in the tray when closed in Settings to exit instead. The copy
 button beside Your ID also works directly from the home screen.
 
 Incoming requests restore the approval window and play the Windows

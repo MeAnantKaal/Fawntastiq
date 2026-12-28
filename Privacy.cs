@@ -16,11 +16,12 @@ sealed partial class Home
     Keys emergency;
     long sessionStart;
     string? identityAlert;
-    bool allowKeys = true, allowMouse = true, allowFiles = true;
+    bool allowKeys = true, allowMouse = true, allowFiles = true, trustedPeer;
     Access SessionAccess(bool control)
     {
         var access = new Access(control);
         access.Inputs(allowKeys, allowMouse);
+        access.Granted |= trustedPeer;
         return access;
     }
 
@@ -130,7 +131,7 @@ sealed partial class Home
             SetBlocked(id, true); field.Clear(); Reload();
         }, true, 132, 38);
         block.Location = new Point(260, 116);
-        Caption("Fawntastiq checks saved device keys on every connection. Only mutually trusted devices can skip approval.", 352 + extra, 62, 14);
+        Caption("Fawntastiq checks saved device keys on every connection. Only PCs you trust can skip your approval.", 352 + extra, 62, 14);
         f.Controls.AddRange([unblock, block, feedback]);
         f.AcceptButton = block; Reload();
         f.Shown += (_, _) => { field.Focus(); };

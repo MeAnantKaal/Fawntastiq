@@ -111,6 +111,12 @@ sealed partial class Home
         name = ConnectionBook.Clean(name);
         if (name != "" && name != pc.Name) { pc.Name = name; book.Save(); }
     }
+    internal void RecordAdapters(List<string> adapters)
+    {
+        if (!established || book.Find(peerId) is not SavedPc pc || pc.PublicKey != peerKey) return;
+        var clean = Wake.Clean(adapters);
+        if (!pc.Adapters.SequenceEqual(clean)) { pc.Adapters = clean; book.Save(); }
+    }
     static string Digits(string text) => text.Trim().Replace(" ", "").Replace("-", "");
     internal bool PasteId(string value)
     {
@@ -278,7 +284,7 @@ sealed partial class Home
                     }, 20);
                     shield.Glyph = trusted ? "shield" : "shield-plain"; shield.Accent = shield.Selected = trusted;
                     shield.AccessibleName = (trusted ? "Revoke trust in " : "Trust ") + pc.Title;
-                    tips.SetToolTip(shield, trusted ? "Trusted. Click to revoke" : "Trust this device");
+                    tips.SetToolTip(shield, trusted ? "It can connect here without asking. Click to revoke" : "Let this PC connect here without asking");
                     var star = ButtonAt(list, "", 272, y + 12, 36, () => { pc.Favorite = !pc.Favorite; book.Save(); RenderDevices(); }, 21);
                     star.Glyph = pc.Favorite ? "star-filled" : "star";
                     star.Accent = pc.Favorite;
@@ -346,7 +352,7 @@ sealed partial class Home
         };
         pane.ResumeLayout(true);
     }
-    bool IsTrusted(SavedPc pc) => pc.TrustedPair == identity.Public + "." + pc.PublicKey;
+    bool IsTrusted(SavedPc pc) => pc.UnattendedPair == identity.Public + "." + pc.PublicKey;
     bool CanTrust(SavedPc pc) => !pc.Imported && !book.IsBlocked(pc.Id) && identity.Known(pc.Id);
     // Grants trust after asking, or takes it back. False when nothing was changed.
     bool ToggleTrust(Form owner, SavedPc pc)
@@ -354,16 +360,17 @@ sealed partial class Home
         if (!onHome || life != null || !CanTrust(pc)) return false;
         bool grant = !IsTrusted(pc);
         if (grant && FawnPrompt.Show(owner,
-            $"After both PCs opt in, PC {pc.Id} can view and control this PC without asking while Fawntastiq is available. You get the same access there. Trust only a PC you control. Revoke here anytime.",
+            $"PC {pc.Id} will be able to view and control this PC without asking, whenever Fawntastiq is running, even while you are away. When it next connects, it is told and invited to trust you back. Trust only a PC you control.",
             "Trust device " + pc.Id + "?", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
         if (!onHome || life != null || book.IsBlocked(pc.Id) || book.Find(pc.Id) != pc) return false;
-        pc.TrustedPair = grant ? identity.Public + "." + pc.PublicKey : "";
+        pc.UnattendedPair = grant ? identity.Public + "." + pc.PublicKey : "";
         book.Save();
         if (book.StorageError)
         {
-            pc.TrustedPair = "";
+            pc.UnattendedPair = "";
             FawnPrompt.Show(owner, "Could not save trust settings. Pause incoming requests until you can save your changes.", "Device settings");
         }
+        else if (grant) OfferStartup();
         return true;
     }
     void EditDevice(SavedPc pc)

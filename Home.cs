@@ -26,6 +26,8 @@ sealed partial class Home : FawnWindow
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x0312 && m.WParam == 71 && registered) StopSession();
+        // Alt + F4 and the taskbar's Close. Exit in the tray menu, updates and Windows still close the app.
+        if (m.Msg == 0x112 && (m.WParam & 0xFFF0) == 0xF060 && HideOnClose()) return;
         base.WndProc(ref m);
     }
     int Px(int n) => (int)Math.Round(n * DeviceDpi / 96.0);
@@ -55,7 +57,20 @@ sealed partial class Home : FawnWindow
         var ticket = Upgrade.Ticket(args);
         bool created = true; using var instance = preview ? null : new Mutex(ticket == null, Upgrade.Instance, out created);
         if (ticket != null && created) return;
-        if (ticket == null && instance != null && !created) { FawnPrompt.Show(null, "Fawntastiq is already running. Open it from the taskbar or system tray.", "Fawntastiq"); return; }
+        bool quiet = args.Contains("--tray");
+        const string showSignal = Upgrade.Instance + ".Show";
+        if (ticket == null && instance != null && !created)
+        {
+            if (quiet) return;
+            if (EventWaitHandle.TryOpenExisting(showSignal, out var running))
+            {
+                AllowSetForegroundWindow(-1);
+                running.Set(); running.Dispose();
+            }
+            // An older copy is running and cannot be asked.
+            else FawnPrompt.Show(null, "Fawntastiq is already running. Open it from the taskbar or system tray.", "Fawntastiq");
+            return;
+        }
         using var device = new Device(!preview);
         using var home = new Home(device, LocalOnly || (File.Exists(LocalFlag) && File.ReadAllText(LocalFlag) == "local") ? new Lan() : new Mailbox(), preview);
         bool acquired = ticket == null && !preview;
@@ -66,10 +81,39 @@ sealed partial class Home : FawnWindow
             if (acquired) _ = Upgrade.CleanBackup(ticket);
             return acquired;
         };
+        using var show = preview ? null : new EventWaitHandle(false, EventResetMode.AutoReset, showSignal);
+        if (show != null) home.ShowWhenSignalled(show);
+        // Started at sign-in: stay invisible until the tray icon is there to take its place.
+        if (quiet && !preview) { home.startHidden = true; home.Opacity = 0; }
         Application.Run(home);
         if (acquired) instance!.ReleaseMutex();
     }
     Func<bool>? handoff;
+    bool startHidden;
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int process);
+    internal void ShowWhenSignalled(EventWaitHandle signal)
+    {
+        RegisteredWaitHandle? wait = null;
+        void Listen() => wait = ThreadPool.RegisterWaitForSingleObject(signal, (_, _) =>
+        {
+            try { BeginInvoke(ShowFromShortcut); }
+            catch (InvalidOperationException) { }
+        }, null, Timeout.Infinite, false);
+        // A signal sent before the window exists stays set until this picks it up.
+        if (IsHandleCreated) Listen(); else Shown += (_, _) => Listen();
+        FormClosed += (_, _) => wait?.Unregister(null);
+    }
+    void ShowFromShortcut()
+    {
+        if (IsDisposed || closing) return;
+        startHidden = false; Opacity = 1;
+        if (Application.OpenForms.OfType<Viewer>().FirstOrDefault(v => v.Visible) is { } viewer)
+        {
+            if (viewer.WindowState == FormWindowState.Minimized) viewer.WindowState = FormWindowState.Normal;
+            viewer.Activate();
+        }
+        else BringBack();
+    }
     public Home(Device device, Mailbox mailbox, bool mock = false)
     {
         identity = device; mail = mailbox; preview = mock;
@@ -104,7 +148,10 @@ sealed partial class Home : FawnWindow
             NetworkRefresh(true);
 #else
             SetupTray(); WatchNetwork(); NetworkRefresh(!offline);
+            if (optionsPath != null) RefreshStartup();
 #endif
+            if (startHidden && tray != null) { tray.Visible = true; Hide(); }
+            startHidden = false; Opacity = 1;
             if (optionsPath != null) WatchForUpdates();
         };
         FormClosing += async (_, e) =>
@@ -397,16 +444,25 @@ sealed partial class Home : FawnWindow
         {
             hostTools = new SessionTools(this, true) { Usage = usage, Completed = (name, sent, folder) => { RecordTransfer(name, sent, folder); fawn?.Once("received"); }, ClearShared = options.ClearShared };
             hostTools.BindAccess(access, allowFiles);
+            hostTools.Trusted = trustedPeer;
+            var asking = hostTools;
+            asking.SoundRequestChanged = () => BeginInvoke(() =>
+            {
+                if (!live || hostTools != asking) return;
+                if (asking.SoundRequested) BringBack();
+                SharingPage(access);
+            });
         }
         var tools = hostTools;
         access.Tools = tools;
-        tools.PeerName = RecordName;
+        tools.PeerName = RecordName; tools.PeerAdapters = RecordAdapters;
         inputLabel = access.Control ? (access.Mouse && access.Keyboard ? "Keyboard   Mouse" : access.Mouse ? "Mouse" : "Keyboard") : "View only";
         // Keep the normal app frame, location and taskbar entry during sharing.
         TopMost = false;
         if (access.Pending) BringBack();
         tools.Tray.Parent = null;
-        Page(access.Pending ? 292 : 236, active: true);
+        bool hearing = !access.Pending && tools.SoundRequested;
+        Page(access.Pending || hearing ? 292 : 236, active: true);
         if (first)
         {
             emergency = Keys.F10;
@@ -414,7 +470,7 @@ sealed partial class Home : FawnWindow
             if (!registered) { emergency = Keys.F9; registered = RegisterHotKey(Handle, 71, 3, (uint)emergency); }
             duration.Start();
         }
-        string title = access.Hidden ? "Sharing paused" : access.Pending ? "Allow control?" : access.State switch
+        string title = access.Hidden ? "Sharing paused" : access.Pending ? "Allow control?" : hearing ? "Share system audio?" : access.State switch
         {
             -23 => "Keyboard only",
             -24 => "Mouse only",
@@ -443,6 +499,13 @@ sealed partial class Home : FawnWindow
             allow.Enabled = access.Keyboard || access.Mouse;
             if (!allow.Enabled) tips.SetToolTip(allow, "Enable keyboard or mouse in Permissions first");
             decline.Focus();
+            y += 56;
+        }
+        else if (hearing)
+        {
+            var notNow = Btn("Not now", 24, y, 226, () => tools.AnswerSound(false), false, 42);
+            Btn("Share sound", 262, y, 226, () => tools.AnswerSound(true), true, 42);
+            notNow.Focus();
             y += 56;
         }
         KeyButton Tool(string name, string glyph, int x, Action click)
@@ -484,7 +547,8 @@ sealed partial class Home : FawnWindow
         };
         tools.BadgesChanged();
         var permissions = Tool("Permissions", "shield", 264, () => tools.ToggleSection(SessionTools.Section.Permissions));
-        if (access.Control) Btn("Revoke control", 316, y, 172, () => access.Decide(false), false, 42);
+        // Also offered after they switch to view only, since they could switch back without asking.
+        if (access.Control || access.Granted) Btn("Revoke control", 316, y, 172, access.Revoke, false, 42);
         y += 54;
         var pause = Btn(access.Hidden ? "Resume" : "Pause", 24, y, 226, () => access.Privacy(!access.Hidden), false, 44, access.Hidden ? "play" : "pause");
         tips.SetToolTip(pause, access.Hidden ? "Resume in view only" : "Pause screen, input, audio and transfers");

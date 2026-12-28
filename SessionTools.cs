@@ -5,7 +5,7 @@ using static Style;
 // Chat has its own window. The session owns the inline toolbar controls across route changes.
 sealed partial class SessionTools : FawnWindow
 {
-    enum Op : byte { Options = 1, Chat, Text, Offer, Accept, Data, Next, Done, Cancel, Sound, Display, Ink, Clear, DeviceName, Resume, Picture, PictureNext }
+    enum Op : byte { Options = 1, Chat, Text, Offer, Accept, Data, Next, Done, Cancel, Sound, Display, Ink, Clear, DeviceName, Resume, Picture, PictureNext, Stereo, Adapters }
     const int Chunk = 49152;
     // Several file chunks travel at once. The number grows while replies come back quickly and
     // shrinks when they slow down, so a large file does not bury the screen picture or input.
@@ -43,6 +43,7 @@ sealed partial class SessionTools : FawnWindow
         hidden = pause; Version++; serial++;
         if (pause)
         {
+            kept = default; earlier = 0;
             StopAudio(); overlay?.Dispose(); overlay = null;
             refreshing = true; clock.Stop(); ClearPictures(); pictures.Checked = clipboard.Checked = sound.Checked = all.Checked = false; refreshing = false;
             Display = null; selected = 0; peer = 0; textActive = false;
@@ -59,7 +60,7 @@ sealed partial class SessionTools : FawnWindow
         if (!connected || hidden || version != Version) return false;
         return (Op)packet[host ? 8 : 9] switch
         {
-            Op.Sound => SoundOn,
+            Op.Sound or Op.Stereo => SoundOn,
             Op.Text => TextOn,
             Op.Picture or Op.PictureNext => ImagesOn,
             Op.Offer or Op.Accept or Op.Next or Op.Data or Op.Resume => FilesAllowed,
@@ -146,6 +147,27 @@ sealed partial class SessionTools : FawnWindow
     long size;
     bool sending, waiting;
     internal bool Transferring => file != null || offered != null;
+    // A PC trusted for unattended access does not wait for anyone to click.
+    internal bool Trusted;
+    // The viewer wants to hear this PC and nobody here has answered yet.
+    internal bool SoundRequested => host && connected && !hidden && !soundDeclined && !sound.Checked && (peer & 2) != 0;
+    internal Action? SoundRequestChanged;
+    bool soundDeclined, soundRequest;
+    // What was being shared when the connection dropped, restored when it returns.
+    (bool Text, bool Images, bool Sound) kept;
+    int earlier;
+    internal void AnswerSound(bool share)
+    {
+        if (share && SoundRequested) sound.Checked = true;
+        else soundDeclined = true;
+        CheckSoundRequest();
+    }
+    void CheckSoundRequest()
+    {
+        bool now = SoundRequested;
+        if (now == soundRequest) return;
+        soundRequest = now; SoundRequestChanged?.Invoke();
+    }
     internal Action? TransferChanged;
     int serial;
     Annotation? overlay;
@@ -160,13 +182,17 @@ sealed partial class SessionTools : FawnWindow
         // A menu or a Windows dialog of ours has no window of its own kind to walk up from.
         if (control?.FindForm() is not Form form) return true;
         for (Form? f = form; f != null; f = f.Owner)
-            if (f == owner || f == this) return Control.FromHandle(hit) is not KeyButton { AccessibleName: "Minimize" };
+            if (f == owner || f == this) return !(Control.FromHandle(hit) is KeyButton b &&
+                (b.AccessibleName == "Minimize" || f == this && b.AccessibleName == "Close"));
         return false;
     }
     [DllImport("user32")] static extern nint WindowFromPoint(Point point);
     [DllImport("user32")] static extern int GetWindowThreadProcessId(nint window, out int process);
     public bool KeyboardGuard => owner.ContainsFocus || ContainsFocus;
     public Action<string>? PeerName;
+    public Action<List<string>>? PeerAdapters;
+    // This PC's network adapter addresses, so the other one can wake it later.
+    internal Func<byte[]> Adapters = Wake.Adapters;
     public event Action? ClearRequested;
     public Action<bool>? Activity;
     // What can be shared, each with its own button.
@@ -190,7 +216,7 @@ sealed partial class SessionTools : FawnWindow
         {
             Share.Text => "Copy and paste text between both PCs. Avoid secrets.",
             Share.Images => "Copy and paste pictures between both PCs.",
-            _ => host ? "Lets them hear all sound from this PC." : "Hear all sound from the other PC."
+            _ => host ? "Lets them hear all sound from this PC." : "Hear all sound from the other PC. They are asked to share it."
         };
         return (chosen, active, theirs && !chosen, $"{NameOf(kind)}: {state}{Environment.NewLine}{about}");
     }
@@ -319,7 +345,7 @@ sealed partial class SessionTools : FawnWindow
         {
             if (!connected || refreshing) return;
             if (host && !all.Checked && selected != 0) SetDisplay(0);
-            Options(); UpdateOptions();
+            Options(); UpdateOptions(); CheckSoundRequest();
         };
         clock.Tick += (_, _) => { CheckText(); CheckPicture(); };
         FormClosing += (_, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
@@ -351,7 +377,7 @@ sealed partial class SessionTools : FawnWindow
         return true;
     }
     // The chat button shows the window, and hides it when it is already up.
-    internal void ToggleChat() { if (Visible && WindowState != FormWindowState.Minimized) Hide(); else Open(); }
+    internal void ToggleChat() { if (Visible && WindowState != FormWindowState.Minimized && !ChatUnread) Hide(); else Open(); }
     public void Open()
     {
         if (IsDisposed || hidden) return;
@@ -364,6 +390,28 @@ sealed partial class SessionTools : FawnWindow
         if (ContainsFocus || IsDisposed) return;
         ChatUnread = true;
         BadgesChanged?.Invoke();
+    }
+    [DllImport("user32")] static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32")] static extern bool IsWindowVisible(nint window);
+    // A new message brings the chat up without taking the keyboard from whatever is being typed.
+    void Announce()
+    {
+        if (IsDisposed || hidden || ContainsFocus) return;
+        bool ownerShown = owner.Visible && owner.WindowState != FormWindowState.Minimized;
+        if (!Visible || WindowState == FormWindowState.Minimized || !IsWindowVisible(Handle))
+        {
+            if (Visible) Hide();
+            Owner = ownerShown ? owner : null;
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            var area = Screen.FromControl(owner).WorkingArea;
+            StartPosition = FormStartPosition.Manual;
+            Show();
+            Location = new Point(area.Right - Width - 16, area.Bottom - Height - 16);
+        }
+        // Above other programs for a moment, then an ordinary window again.
+        const uint keep = 0x1 | 0x2 | 0x10; // no size, move or activation
+        SetWindowPos(Handle, -1, 0, 0, 0, 0, keep);
+        SetWindowPos(Handle, -2, 0, 0, 0, 0, keep);
     }
     internal void EnableDrop(Control target)
     {
@@ -389,7 +437,13 @@ sealed partial class SessionTools : FawnWindow
     }
     public void Attach(Func<byte[], bool> write)
     {
-        transmit = write; connected = true; Enabled = !hidden; serial++; Version++; if (!suspended) FilePolicy();
+        transmit = write; connected = true;
+        if (!hidden)
+        {
+            refreshing = true;
+            (clipboard.Checked, pictures.Checked, sound.Checked) = kept;
+            refreshing = false; kept = default;
+        } Enabled = !hidden; serial++; Version++; if (!suspended) FilePolicy();
         textActive = false; sequence = Revision(); Options(); UpdateOptions();
 #if PLAYGROUND
         Send(Op.DeviceName,Encoding.UTF8.GetBytes(OwnerName));
@@ -398,20 +452,23 @@ sealed partial class SessionTools : FawnWindow
 #else
         Send(Op.DeviceName, Encoding.UTF8.GetBytes(Environment.MachineName));
 #endif
+        var adapters = Adapters();
+        if (adapters.Length > 0) Send(Op.Adapters, adapters);
     }
     public void Detach()
     {
         if (!connected) return;
+        if (!hidden) { kept = (clipboard.Checked, pictures.Checked, sound.Checked); earlier = peer; }
         connected = false; Reveal(Section.None); serial++; transmit = null; clock.Stop(); peer = 0;
         Activity?.Invoke(false); StopAudio(); overlay?.Dispose(); overlay = null;
         clock.Stop(); ClearPictures(); pictures.Checked = clipboard.Checked = sound.Checked = all.Checked = false;
-        selected = 0; Display = null;
+        selected = 0; Display = null; CheckSoundRequest();
         if (file != null) { suspended = true; transfer.Text = "Paused until the connection returns"; } else if (Busy) ResetFile("Transfer interrupted");
         if (!IsDisposed) { Enabled = false; }
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { LayoutBar = null; ClearReceived(); Detach(); if (Busy) ResetFile("Session ended"); Tray.Dispose(); clock.Dispose(); }
+        if (disposing) { LayoutBar = null; SoundRequestChanged = null; ClearReceived(); Detach(); if (Busy) ResetFile("Session ended"); Tray.Dispose(); clock.Dispose(); }
         base.Dispose(disposing);
     }
     bool Send(Op op, byte[] data)
@@ -455,7 +512,7 @@ sealed partial class SessionTools : FawnWindow
     internal void Options()
     {
         int count = host && all.Checked ? Displays().Length : 1;
-        Send(Op.Options, [(byte)((clipboard.Checked ? 1 : 0) | (sound.Checked ? 2 : 0) | (host && draw.Checked ? 4 : 0) | (host && files.Checked ? 8 : 0) | (pictures.Checked ? 16 : 0) | (file != null ? 32 : 0)), (byte)count, (byte)selected]);
+        Send(Op.Options, [(byte)((clipboard.Checked ? 1 : 0) | (sound.Checked ? 2 : 0) | (host && draw.Checked ? 4 : 0) | (host && files.Checked ? 8 : 0) | (pictures.Checked ? 16 : 0) | (file != null ? 32 : 0) | (SessionAudio.CanPlayStereo ? 64 : 0)), (byte)count, (byte)selected]);
     }
     void SetDisplay(int n)
     {
@@ -478,13 +535,15 @@ sealed partial class SessionTools : FawnWindow
         if (!SoundOn) { StopAudio(); return; }
         if (audio != null) return;
         var current = audio = CreateAudio();
+        // Stereo only for a viewer that says it can play it; older builds hear the mono stream.
+        current.Stereo = host && (peer & 64) != 0 && SessionAudio.CanPlayStereo;
         var ui = SynchronizationContext.Current!;
         void Failed() => ui.Post(_ =>
         {
             if (current != audio || !connected) return;
             sound.Checked = false; Log("PC audio unavailable. Check the audio device."); Notify();
         }, null);
-        try { current.Start(host, b => ui.Post(_ => { if (current == audio && SoundOn) Send(Op.Sound, b); }, null), Failed); }
+        try { current.Start(host, b => ui.Post(_ => { if (current == audio && SoundOn) Send(current.Stereo ? Op.Stereo : Op.Sound, b); }, null), Failed); }
         catch { Failed(); }
     }
     void StopAudio() { var old = audio; audio = null; old?.Dispose(); }
@@ -679,8 +738,9 @@ sealed partial class SessionTools : FawnWindow
         {
             case Op.DeviceName when b.Length is > 0 and <= 256: PeerName?.Invoke(Encoding.UTF8.GetString(b)); break;
             case Op.Options when b.Length == 3:
-                int added = b[0] & ~peer;
-                peer = b[0] & 63;
+                // What they shared before a dropped connection is not a new request.
+                int added = b[0] & ~(peer | earlier);
+                peer = b[0] & 127; earlier = 0;
                 if (suspended) { if ((peer & 32) == 0) Cancel(true); else ResumeAfterOptions(); }
                 FilePolicy();
                 if (!host)
@@ -691,12 +751,19 @@ sealed partial class SessionTools : FawnWindow
                     refreshing = false;
                 }
                 UpdateOptions();
+                if ((added & 2) != 0)
+                {
+                    soundDeclined = false;
+                    // Sharing sound needs the host's yes. Once given, the viewer simply hears it.
+                    if ((!host || Trusted) && !sound.Checked && sound.Enabled) sound.Checked = true;
+                }
+                CheckSoundRequest();
                 // A dot on the button says the other person wants to share something.
                 if (Enum.GetValues<Share>().Any(kind => (added & Flag(kind)) != 0 && !Choice(kind).Checked)) BadgesChanged?.Invoke();
                 break;
             case Op.Display when host && b.Length == 1: SetDisplay(b[0]); break;
             case Op.Chat when b.Length is > 0 and <= 6000:
-                history.Add(ChatView.Who.Theirs, Encoding.UTF8.GetString(b).ReplaceLineEndings(" "), Now); Notify(); break;
+                history.Add(ChatView.Who.Theirs, Encoding.UTF8.GetString(b).ReplaceLineEndings(" "), Now); Notify(); Announce(); break;
             case Op.Text when TextOn && b.Length > 0:
                 try { var text = Encoding.UTF8.GetString(b); if (!text.Contains('\0')) { WriteText(text); lastReceived = sequence = Revision(); } }
                 catch (ExternalException) { Log("Could not update the clipboard."); }
@@ -704,6 +771,9 @@ sealed partial class SessionTools : FawnWindow
             case Op.Picture when ImagesOn: ReceivePicture(b); break;
             case Op.PictureNext when ImagesOn: NextPicture(); break;
             case Op.Sound when !host && SoundOn: audio?.Play(b); break;
+            case Op.Stereo when !host && SoundOn: audio?.PlayStereo(b); break;
+            case Op.Adapters when b.Length is > 0 and <= 24 && b.Length % 6 == 0:
+                PeerAdapters?.Invoke(b.Chunk(6).Select(System.Convert.ToHexString).ToList()); break;
             case Op.Clear when !host: ClearRequested?.Invoke(); break;
             case Op.Ink when host && draw.Checked && b.Length == 9:
                 int x = BitConverter.ToInt32(b, 1), y = BitConverter.ToInt32(b, 5);

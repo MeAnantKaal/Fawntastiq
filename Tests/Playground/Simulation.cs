@@ -82,6 +82,9 @@ static class Link
 
 sealed class SessionAudio : IDisposable
 {
+    public bool Stereo { get; set; }
+    public static bool CanPlayStereo => false;
+    public void PlayStereo(byte[] data) { }
     public void Start(bool host,Action<byte[]> send,Action failed) => failed();
     public void Play(byte[] data) { }
     public void Dispose() { }

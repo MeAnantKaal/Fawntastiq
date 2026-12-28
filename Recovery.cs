@@ -63,7 +63,7 @@ sealed partial class Home
                 }
                 else
                 {
-                    viewer = NewViewer(false); viewer.OnName(RecordName);
+                    viewer = NewViewer(false); viewer.OnName(RecordName); viewer.OnAdapters(RecordAdapters);
                     viewer.FormClosed += (_, _) => StopSession();
                     Hide(); viewer.Show();
                 }

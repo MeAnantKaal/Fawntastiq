@@ -4,6 +4,7 @@ sealed partial class Viewer : FawnWindow, IMessageFilter
 {
     internal void SetupReport(Usage usage, bool clear, Action<string, bool, bool> done) { tools.Usage = usage; tools.ClearShared = clear; tools.Completed = done; }
     internal void OnName(Action<string> notify) => tools.PeerName = notify;
+    internal void OnAdapters(Action<List<string>> notify) => tools.PeerAdapters = notify;
     Action? repaintTab;
     readonly RemoteScreen screen = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(32, 23, 23) };
     readonly Channel<byte[]> queue = Channel.CreateUnbounded<byte[]>();

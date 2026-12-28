@@ -8,7 +8,7 @@
     <StartupObject>Smoke</StartupObject><DefineConstants>$(DefineConstants);SMOKE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Lan.cs;../../Mailbox.cs;../../Fawn.cs;../../FawnView.cs;../../Frames.cs;../../Controls.cs;../../ThemeControls.cs;../../Sessions.cs;../../Home.cs;../../Updates.cs;../../UpdateWindow.cs;../../Maintenance.cs;../../SessionReport.cs;../../DirectoryTools.cs;../../Productivity.cs;../../Transfers.cs;../../Reliability.cs;../../Conveniences.cs;../../Privacy.cs;../../ConnectionBook.cs;../../Devices.cs;../../Sharing.cs;../../Viewer.cs;../../SystemKeys.cs;../../ChatView.cs;../../Icons.cs;../../IconData.cs;../../ViewerBar.cs;../../Link.cs;../../Tunnel.cs" />
+    <Compile Include="../../Lan.cs;../../Mailbox.cs;../../Fawn.cs;../../FawnView.cs;../../Frames.cs;../../Controls.cs;../../ThemeControls.cs;../../Sessions.cs;../../Home.cs;../../Updates.cs;../../UpdateWindow.cs;../../Maintenance.cs;../../SessionReport.cs;../../DirectoryTools.cs;../../Productivity.cs;../../Transfers.cs;../../Reliability.cs;../../Conveniences.cs;../../Privacy.cs;../../ConnectionBook.cs;../../Devices.cs;../../Sharing.cs;../../Viewer.cs;../../SystemKeys.cs;../../ChatView.cs;../../Icons.cs;../../IconData.cs;../../ViewerBar.cs;../../Link.cs;../../Tunnel.cs;../../Trust.cs;../../Wake.cs" />
   
   <Compile Include="../../SessionTools.cs;../../ViewerTools.cs;../../SessionAudio.cs;../../Video.cs;../../AdaptiveQuality.cs;../../Standby.cs;../../PathProbe.cs;../../Recovery.cs;../../Components.cs;../../RtcStream.cs;../../Direct.cs" />
   <EmbeddedResource Include="../../Vendor/Fawn/*.fawn" LogicalName="fawn/%(Filename)%(Extension)" />

@@ -10,22 +10,23 @@ A little fawn keeps you company while it connects, naps when sharing is paused a
 |---|---|
 | [**Installer**](https://github.com/MeAnantKaal/Fawntastiq/releases/latest/download/Fawntastiq-Setup.msi) | You want Fawntastiq in your Start menu. Installs for your account, no administrator needed. |
 | [**Portable**](https://github.com/MeAnantKaal/Fawntastiq/releases/latest/download/Fawntastiq-Portable.exe) | You want one file to run from anywhere, with nothing installed. |
-| [**Source code**](https://github.com/MeAnantKaal/Fawntastiq/archive/refs/tags/v1.0.1.zip) | You want to [build it yourself](#build-it-yourself). |
+| [**Source code**](https://github.com/MeAnantKaal/Fawntastiq/archive/refs/tags/v1.0.2.zip) | You want to [build it yourself](#build-it-yourself). |
 
 ## Connect in three steps
 
 1. Open Fawntastiq on both PCs.
 2. Type the other PC's five-digit ID, choose **View only** or **Remote control** and select **Connect**.
-3. The person on the other side checks who is asking and approves or declines.
+3. The person on the other side checks who is asking and approves or declines. A PC that trusts yours lets you straight in.
 
 Windows may warn you about the download because the app has no paid publisher certificate. Get it only from this page.
 
 ## You stay in charge
 
-- Nothing is shared until you approve it. View only is the default.
+- Nothing is shared until you approve it, unless you chose to trust that PC. View only is the default.
+- Trust is one-way. A trusted PC can view and control yours without asking, even while you are away, so trust only PCs you control.
 - Your own mouse and keyboard always come first.
 - Take control back, pause or stop at any time. **Ctrl + Alt + F10** ends sharing at once.
-- Every file needs your yes. Clipboard and sound sharing need both people to turn them on.
+- Every file needs your yes. Clipboard sharing needs both people to turn it on, and sound needs a yes from the person sharing unless the other PC is trusted.
 - Block any ID. If a PC you know turns up with a different key, the connection stops.
 
 ## What you can do
@@ -35,7 +36,8 @@ Windows may warn you about the download because the app has no paid publisher ce
 - **Send files and folders** from the chat or the toolbar, or drop them onto the screen.
 - **Chat** beside the session.
 - **Point things out** with a laser, pen, arrow or circle.
-- **Share the clipboard, pictures and PC sound**, each switched on separately.
+- **Share the clipboard, pictures and stereo PC sound**, each switched on separately.
+- **Reach your own PCs** when you are away: start in the tray at sign-in, and wake a sleeping PC on the same network if Wake-on-LAN is turned on for it.
 - **Choose a screen**, zoom in, go full screen or save a screenshot.
 - **Keep your PCs close** with favorites, groups, nicknames and session history.
 - **Make it yours** in light or dark, with a toolbar that shows only the tools you want.
@@ -50,7 +52,8 @@ A five-digit ID is a short address, not a password. Approve only people you know
 
 - Windows x64 only. Use the same version on both PCs.
 - A locked screen or an administrator prompt cannot be shown to the other side.
-- Coming from 1.0 or an earlier 1.0.1 download? Download the app once again and replace your old copy.
+- Coming from 1.0 or an early 1.0.1 download? Download the app once again and replace your old copy.
+- Trust set before 1.0.2 has to be set again.
 - The app checks this page for signed updates. You can turn that off in Settings.
 
 ## Build it yourself
@@ -68,7 +71,7 @@ dotnet tool install --global wix --version 4.0.6
 ```
 
 ```powershell
-wix build Installer.wxs -arch x64 -d AppVersion=1.0.1 -o release\Fawntastiq-Setup.msi
+wix build Installer.wxs -arch x64 -d AppVersion=1.0.2 -o release\Fawntastiq-Setup.msi
 ```
 
 The video bridge and network libraries are included already built, in `Vendor` and `portable`. To rebuild the video bridge you also need Visual Studio 2022 Build Tools and the Windows SDK; see `Native\build.cmd`.

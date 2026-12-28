@@ -40,6 +40,7 @@ sealed class TestSound:SessionAudio {
     public byte[]? Received;
     public override void Start(bool host,Action<byte[]> send,Action failed){if(host)Write=send;}
     public override void Play(byte[] data)=>Received=data;
+    public override void PlayStereo(byte[] data)=>Received=data;
     public override void Dispose(){Write=null;}
 }
 class Smoke
@@ -69,7 +70,7 @@ class Smoke
             app.BeginInvoke(() => {
                 var dialog = Application.OpenForms.Cast<Form>().Single(f => f.Text.EndsWith("/   Settings"));
                 var boxes = dialog.Controls.OfType<FawnCheck>().ToList();
-                if (boxes.Count != 7 || boxes.Any(x => x.BackColor != Style.BG) ||
+                if (boxes.Count != 8 || boxes.Any(x => x.BackColor != Style.BG) ||
                     dialog.Controls.Cast<Control>().Any(x => x.Text is "Appearance" or "Light" or "Dark"))
                     throw new Exception("Settings theme");
                 Capture(dialog, "options");
@@ -485,6 +486,7 @@ class Smoke
                     }
                     Console.WriteLine($"Synthetic JPEG and control={control} passed");
                 }
+                if(args.Contains("--trust")){await CheckTrust(app,a,b,mail,limit.Token);Environment.ExitCode=0;app.Close();return;}
                 await CheckWindows(app,b,mail,internet,false,limit.Token);
                 if(!internet){
                     await Task.Delay(2600);
@@ -531,6 +533,194 @@ class Smoke
         try{await task;}catch(OperationCanceledException){}
         Console.WriteLine("Delayed ACK stream test passed");
     }
+    static async Task CheckTrust(Home app,Device a,Device b,Mailbox mail,CancellationToken ct)
+    {
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        Environment.SetEnvironmentVariable("DESKPAIR_RELAY",listener.LocalEndpoint.ToString());
+        using var other=new Home(b,mail);
+        // Started the way sign-in starts it: in the tray, with no window.
+        typeof(Home).GetField("startHidden",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.SetValue(other,true);
+        other.Opacity=0;
+        other.Show();
+        // The window hides itself from its Shown event, which Windows Forms raises on the next turn.
+        for(int i=0;i<100&&other.Visible;i++)await Task.Delay(20,ct);
+        if(other.Visible)throw new Exception("Quiet start showed the window");
+        using var shortcut=new EventWaitHandle(false,EventResetMode.AutoReset);
+        other.ShowWhenSignalled(shortcut);
+        var woken=new List<string>();
+        app.SendWake=other.SendWake=adapters=>woken.AddRange(adapters);
+        app.WakeRetry=other.WakeRetry=TimeSpan.FromMilliseconds(300);
+        string? startup=null;
+        other.ReadStartup=()=>startup;other.WriteStartup=value=>startup=value;
+        var links=new List<TcpClient>();
+        _=Relay();
+        async Task Relay()
+        {
+            var header=new byte[17];
+            while(true)
+            {
+                var first=await listener.AcceptTcpClientAsync(ct);
+                await first.GetStream().ReadExactlyAsync(header,ct);
+                await first.GetStream().WriteAsync(new byte[]{1},ct);
+                var second=await listener.AcceptTcpClientAsync(ct);
+                await second.GetStream().ReadExactlyAsync(header,ct);
+                await first.GetStream().WriteAsync(new byte[]{2},ct);
+                links.Add(first);links.Add(second);
+                _=Task.WhenAny(first.GetStream().CopyToAsync(second.GetStream(),ct),second.GetStream().CopyToAsync(first.GetStream(),ct))
+                    .ContinueWith(_=>{first.Dispose();second.Dispose();});
+            }
+        }
+        static Control[] Body(Home f)=>f.Controls[0].Controls.Cast<Control>().ToArray();
+        static bool Has(Home f,string text)=>Body(f).Any(x=>x.Text==text||x.AccessibleName==text);
+        static void Click(Home f,string label)=>Body(f).OfType<Button>().Single(x=>x.Text==label||x.AccessibleName==label).PerformClick();
+        async Task Until(Func<bool> condition,string what)
+        {
+            for(int i=0;i<400;i++){ if(condition())return; await Task.Delay(25,ct); }
+            throw new Exception(what+" "+string.Join("|",Body(app).Concat(Body(other)).OfType<Label>().Select(x=>x.Text)));
+        }
+        static Viewer? Watching()=>Application.OpenForms.OfType<Viewer>().SingleOrDefault();
+        static Form? Question()=>Application.OpenForms.Cast<Form>().SingleOrDefault(f=>f.Text.EndsWith("Trust")&&f.Visible);
+        static T Field<T>(object owner,string name)=>(T)owner.GetType().GetField(name,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.GetValue(owner)!;
+        Button? Tool(string text)=>Watching()?.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().SingleOrDefault(x=>x.AccessibleName==text&&x.Enabled);
+        async Task Use(string button){await Until(()=>Tool(button)!=null,button);Tool(button)!.PerformClick();}
+        async Task Connect(Home from,Home to)
+        {
+            await Task.Delay(2700,ct);
+            await Until(()=>Has(from,"Connect"),"home page");
+            Body(from).OfType<TextBox>().Single().Text=to.Id;
+            Click(from,"Connect");
+        }
+        async Task Stop(Home host)
+        {
+            Click(host,"Stop sharing");
+            await Until(()=>Watching()==null&&Has(app,"Connect")&&Has(other,"Connect"),"stopped");
+        }
+        await Until(()=>Has(app,"Online")&&Has(other,"Online"),"online");
+        shortcut.Set();
+        await Until(()=>other.Visible&&other.Opacity==1,"shortcut shows the running app");
+        Console.WriteLine("Quiet start stayed in the tray until the app was opened again");
+
+        // A first, ordinary session.
+        await Connect(other,app);
+        await Until(()=>Has(app,"Allow viewing"),"approval");
+        Click(app,"Allow viewing");
+        await Until(()=>Watching()?.Controls.OfType<PictureBox>().Single().Image!=null,"viewer");
+        if(Question()!=null)throw new Exception("Trust offered without trust");
+        var hostTools=Field<SessionTools>(app,"hostTools");
+        var viewerTools=Field<SessionTools>(Watching()!,"tools");
+        var source=new TestSound();var sink=new TestSound();
+        hostTools.CreateAudio=()=>source;viewerTools.CreateAudio=()=>sink;
+
+        if(hostTools.Visible)throw new Exception("Chat open before any message");
+        viewerTools.Controls.OfType<TextBox>().Single().Text="Hello";
+        viewerTools.Chat();
+        await Until(()=>hostTools.Visible,"chat opens on a message");
+        if(hostTools.ContainsFocus)throw new Exception("Chat took the keyboard");
+        hostTools.Hide();
+        Console.WriteLine("Incoming chat opened without taking focus");
+
+        viewerTools.Choice(SessionTools.Share.Audio).Checked=true;
+        await Until(()=>Has(app,"Share sound"),"audio request");
+        if(source.Write!=null)throw new Exception("Audio before consent");
+        Click(app,"Share sound");
+        await Until(()=>source.Write!=null&&!Has(app,"Share sound"),"audio shared");
+        source.Write!([1,2,3,4]);
+        await Until(()=>sink.Received!=null,"audio heard");
+        viewerTools.Choice(SessionTools.Share.Audio).Checked=false;
+        await Until(()=>source.Write==null,"audio off");
+        viewerTools.Choice(SessionTools.Share.Audio).Checked=true;
+        await Until(()=>source.Write!=null,"audio back without asking");
+        if(Has(app,"Share sound"))throw new Exception("Asked again for audio");
+        if(!source.Stereo)throw new Exception("Expected stereo between two current builds");
+        Console.WriteLine("System audio request, consent and re-enable passed");
+
+        await Use("Request control");
+        await Until(()=>Has(app,"Allow control"),"first control request");
+        Click(app,"Allow control");
+        await Use("Switch to view only");
+        await Use("Request control");
+        await Until(()=>Tool("Switch to view only")!=null,"control without asking");
+        if(Has(app,"Allow control"))throw new Exception("Asked twice");
+        Console.WriteLine("One approval covered later switches");
+
+        viewerTools.Choice(SessionTools.Share.Text).Checked=true;hostTools.Choice(SessionTools.Share.Text).Checked=true;
+        source.Write=null;sink.Received=null;
+        var window=Watching();
+        foreach(var link in links)link.Dispose();
+        await Until(()=>source.Write!=null&&Tool("Switch to view only")!=null||source.Write!=null&&Tool("Request control")!=null,"sharing resumes after a drop");
+        source.Write!([5,6]);
+        await Until(()=>sink.Received!=null,"audio heard again");
+        if(Watching()!=window||Has(app,"Share sound")||!hostTools.Choice(SessionTools.Share.Text).Checked||!viewerTools.Choice(SessionTools.Share.Text).Checked)
+            throw new Exception("Sharing was not restored");
+        Console.WriteLine("A dropped connection came back with audio and clipboard still on");
+        if(other.book.Find(app.Id)!.Adapters.SingleOrDefault()!="020000000001"||app.book.Find(other.Id)!.Adapters.Count!=1)throw new Exception("Adapter address not saved");
+        await Stop(app);
+
+        // The first request is lost, as it would be while the other PC sleeps.
+        woken.Clear();((LocalMail)mail).DropRequests=1;
+        await Connect(other,app);
+        await Until(()=>Has(app,"Decline"),"request repeated after waking");
+        if(!woken.Contains("020000000001"))throw new Exception("No wake packet");
+        Click(app,"Decline");
+        await Until(()=>Has(other,"Connect"),"declined after wake");
+        var magic=Wake.Packet("020000000001");
+        if(magic.Length!=102||magic[5]!=0xFF||magic[6]!=2||magic[101]!=1)throw new Exception("Magic packet");
+        Console.WriteLine("A sleeping PC was sent a wake packet and asked again");
+
+        // Only this side trusts: the other PC gets in, but not the other way round.
+        app.book.Find(other.Id)!.UnattendedPair=a.Public+"."+b.Public;
+        other.book.Find(app.Id)!.NoTrustPrompt=true;
+        await Connect(app,other);
+        await Until(()=>Has(other,"Decline"),"one-way trust must still ask the other way");
+        Click(other,"Decline");
+        await Until(()=>Has(app,"Connect"),"declined");
+        other.book.Find(app.Id)!.NoTrustPrompt=false;
+        Console.WriteLine("Trust stayed one-way");
+
+        await Connect(other,app);
+        await Until(()=>Watching()!=null,"trusted viewer");
+        if(Has(app,"Decline"))throw new Exception("Trusted PC was asked to wait");
+        await Until(()=>Question()!=null,"trust-back question");
+        hostTools=Field<SessionTools>(app,"hostTools");
+        source=new TestSound();hostTools.CreateAudio=()=>source;
+        Field<SessionTools>(Watching()!,"tools").CreateAudio=()=>new TestSound();
+        Field<SessionTools>(Watching()!,"tools").Choice(SessionTools.Share.Audio).Checked=true;
+        await Until(()=>source.Write!=null,"trusted audio");
+        await Use("Request control");
+        await Until(()=>Tool("Switch to view only")!=null,"trusted control");
+        using(var shot=new Bitmap(Question()!.Width,Question()!.Height)){Question()!.DrawToBitmap(shot,new Rectangle(Point.Empty,shot.Size));shot.Save("obj/trust.png",ImageFormat.Png);}
+        var yes=new System.Windows.Forms.Timer{Interval=300};
+        yes.Tick+=(_,_)=>{
+            var prompt=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.Text=="Start with Windows?");
+            if(prompt==null)return;
+            yes.Stop();prompt.Controls.OfType<Button>().Single(x=>x.Text=="Yes").PerformClick();
+        };
+        yes.Start();
+        Question()!.Controls.OfType<Button>().Single(x=>x.Text=="Trust back").PerformClick();
+        if(startup==null||!startup.EndsWith(" --tray"))throw new Exception("Start with Windows not offered");
+        if(other.book.Find(app.Id)!.UnattendedPair!=b.Public+"."+a.Public)throw new Exception("Trust back not saved");
+        Console.WriteLine("Trusted PC connected unattended and was offered trust back");
+        await Stop(app);
+
+        await Connect(app,other);
+        await Until(()=>Watching()!=null,"reverse direction");
+        if(Has(other,"Decline")||Question()!=null)throw new Exception("Mutual trust still prompted");
+        await Stop(other);
+        Console.WriteLine("Mutual trust connects both ways");
+
+        SendMessage(app.Handle,0x112,0xF060,0);
+        await Until(()=>!app.Visible,"close to tray");
+        if(app.IsDisposed)throw new Exception("Close exited the app");
+        await Connect(other,app);
+        await Until(()=>Watching()!=null&&app.Visible,"connect to a PC in the tray");
+        SendMessage(app.Handle,0x112,0xF060,0);
+        if(app.Visible||Watching()==null)throw new Exception("Closing ended the session");
+        other.Invoke(()=>Watching()!.Close());
+        await Until(()=>Watching()==null&&Has(other,"Connect"),"viewer closed");
+        Console.WriteLine("Close kept the app running in the tray");
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint SendMessage(nint window,int message,nint wParam,nint lParam);
     static async Task CheckWindows(Home app,Device bDevice,Mailbox mail,bool internet,bool control,CancellationToken ct)
     {
         using var listener=new TcpListener(IPAddress.Loopback,0);
@@ -1062,7 +1252,16 @@ class Smoke
             hostPanel.Hide();
             Console.WriteLine("Approved mouse only, changed to keyboard only, file transfers disabled");
         }
-        if(control)await Switch("Switch to view only");
+        if(control){
+            // Allowed once, so switching back and forth does not ask again until the host revokes it.
+            await Switch("Switch to view only");
+            await Until(()=>Tool("Request control")!=null,"released");
+            await Switch("Request control");
+            await Until(()=>Tool("Switch to view only")!=null,"regained");
+            if(Body(app).Any(x=>x.Text=="Decline"))throw new Exception("Asked again for control");
+            Click(app,"Revoke control");
+            await Until(()=>Tool("Request control")!=null,"revoked");
+        }
         await Switch("Request control");
         await Until(()=>Body(app).Any(x=>x.Text=="Decline"),"upgrade request");
         Click(app,"Decline");
@@ -1304,6 +1503,7 @@ class Smoke
 }
 class LocalMail:Mailbox
 {
+    public int DropRequests;
     readonly Dictionary<string,Action<Signal>> receivers=new();
     public override Task Listen(string id,Action<bool> status,Action<Signal> receive,CancellationToken ct)
     {
@@ -1313,6 +1513,7 @@ class LocalMail:Mailbox
     {
         await Task.Delay(20,ct);
         if(!s.Valid(s.To))throw new Exception();
+        if(DropRequests>0&&s.Kind is "view" or "control"){DropRequests--;return;}
         receivers[s.To](s);
     }
 }

@@ -52,12 +52,16 @@ sealed class Device : IDisposable
         return m with { Signature = Convert.ToBase64String(key.SignData(m.Data(), HashAlgorithmName.SHA256)) };
     }
     static string PathFor(string id) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskPair", "peers", id);
-    public bool Known(string id) => persistent && File.Exists(PathFor(id));
-    public bool Matches(Signal s) => !persistent || !File.Exists(PathFor(s.From)) || File.ReadAllText(PathFor(s.From)) == s.Key;
+    // Temporary identities remember peers for as long as they live.
+    readonly Dictionary<string, string> met = new();
+    public bool Known(string id) => persistent ? File.Exists(PathFor(id)) : met.ContainsKey(id);
+    public bool Matches(Signal s) => persistent
+        ? !File.Exists(PathFor(s.From)) || File.ReadAllText(PathFor(s.From)) == s.Key
+        : !met.TryGetValue(s.From, out var key) || key == s.Key;
     public void Remember(Signal s)
     {
-        if (!persistent) return;
         if (!Matches(s)) throw new InvalidDataException("ID conflict");
+        if (!persistent) { met[s.From] = s.Key; return; }
         string path = PathFor(s.From);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, s.Key);

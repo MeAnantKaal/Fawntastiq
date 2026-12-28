@@ -39,6 +39,12 @@ sealed partial class Home
         void Available(object? sender, NetworkAvailabilityEventArgs args) => Changed(sender, args);
         NetworkChange.NetworkAvailabilityChanged += Available;
         NetworkChange.NetworkAddressChanged += Changed;
+        // After sleep the old request channel is dead, so open a new one at once.
+        void Power(object sender, Microsoft.Win32.PowerModeChangedEventArgs args)
+        {
+            if (args.Mode == Microsoft.Win32.PowerModes.Resume) Changed(sender, args);
+        }
+        Microsoft.Win32.SystemEvents.PowerModeChanged += Power;
         settle.Tick += (_, _) =>
         {
             settle.Stop();
@@ -48,6 +54,7 @@ sealed partial class Home
         {
             NetworkChange.NetworkAvailabilityChanged -= Available;
             NetworkChange.NetworkAddressChanged -= Changed;
+            Microsoft.Win32.SystemEvents.PowerModeChanged -= Power;
             settle.Dispose();
         };
         offline = !NetworkInterface.GetIsNetworkAvailable();

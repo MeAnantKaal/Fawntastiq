@@ -6,6 +6,8 @@ sealed class Access(bool initial)
     public bool Keyboard { get; private set; } = true;
     public bool Mouse { get; private set; } = true;
     public bool Hidden { get; private set; }
+    // Set once this session's viewer has been allowed control, so switching back needs no new prompt.
+    public bool Granted { get; set; } = initial;
     public int Revision { get; private set; }
     public int State => Hidden ? -21 : !Control ? -2 : !Mouse ? -23 : !Keyboard ? -24 : -1;
     public event Action? Changed;
@@ -13,14 +15,19 @@ sealed class Access(bool initial)
     public void Request()
     {
         if (Control || Pending || Hidden) return;
-        Pending = true; Notify();
+        if (Granted && (Keyboard || Mouse)) Control = true;
+        else Pending = true;
+        Notify();
     }
     public void Decide(bool grant)
     {
         if (grant && (!Pending || Hidden)) return;
         Control = grant && (Keyboard || Mouse);
+        Granted |= Control;
         Pending = false; Notify();
     }
+    // The host takes control back. The viewer has to be allowed again.
+    public void Revoke() { Granted = false; Decide(false); }
     public void Inputs(bool keyboard, bool mouse)
     {
         Keyboard = keyboard; Mouse = mouse;
@@ -31,7 +38,7 @@ sealed class Access(bool initial)
     {
         if (Hidden == value) return;
         Hidden = value;
-        Control = Pending = false;
+        Control = Pending = Granted = false;
         Tools?.Privacy(value);
         Notify();
     }

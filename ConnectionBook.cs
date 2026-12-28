@@ -7,7 +7,12 @@ sealed class SavedPc
     public string Name { get; set; } = "";
     public string Group { get; set; } = "";
     public string Notes { get; set; } = "";
-    public string TrustedPair { get; set; } = "";
+    // This key pair when this PC lets the other one in without asking. Trust saved by earlier builds
+    // only counted when both PCs gave it, so it is deliberately not carried over to this field.
+    public string UnattendedPair { get; set; } = "";
+    public bool NoTrustPrompt { get; set; }
+    // Network adapter addresses it sent in an approved session, used to wake it.
+    public List<string> Adapters { get; set; } = [];
     public bool Imported { get; set; }
     public DateTimeOffset Seen { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
@@ -56,7 +61,7 @@ sealed partial class ConnectionBook
     public void Block(string id, bool block)
     {
         if (id.Length != 5 || !id.All(char.IsAsciiDigit)) return;
-        if (block && Find(id) is SavedPc pc) pc.TrustedPair = "";
+        if (block && Find(id) is SavedPc pc) pc.UnattendedPair = "";
         if (block && !IsBlocked(id)) data.Blocked.Add(id);
         if (!block) data.Blocked.Remove(id);
         Save();
@@ -89,7 +94,7 @@ sealed partial class ConnectionBook
                 if (loaded.Devices == null || loaded.History == null) throw new JsonException();
                 data.Blocked = (loaded.Blocked ?? []).Where(id => id is { Length: 5 } && id.All(char.IsAsciiDigit)).Distinct().ToList();
                 data.Devices = loaded.Devices.Where(Valid).DistinctBy(x => x.Id).ToList();
-                foreach (var pc in data.Devices) { pc.Name = Clean(pc.Name); pc.Nickname = Clean(pc.Nickname); pc.Group = Clean(pc.Group, 30); pc.Notes = Clean(pc.Notes, 400); }
+                foreach (var pc in data.Devices) { pc.Name = Clean(pc.Name); pc.Nickname = Clean(pc.Nickname); pc.Group = Clean(pc.Group, 30); pc.Adapters = Wake.Clean(pc.Adapters); pc.Notes = Clean(pc.Notes, 400); }
                 data.History = loaded.History.Where(h => h != null && Find(h.Id) != null && h.Seconds >= 0).Take(100).ToList();
                 return;
             }

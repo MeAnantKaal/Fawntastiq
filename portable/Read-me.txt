@@ -14,7 +14,7 @@ it tries a direct WebRTC connection instead. While WebRTC is in use, a
 Cloudflare backup is prepared in the background and the title shows Backup
 ready. A failed path can briefly freeze the last frame and pause input.
 A silent stall takes longer to detect than a closed connection.
-View or control approval stays in effect. Two minutes without a route ends
+View or control approval stays in effect for the session. Two minutes without a route ends
 the session. There is no time limit on a working session.
 
 Click Auto on the viewer toolbar and select Native for the original
@@ -57,7 +57,9 @@ Some guest networks and firewalls prevent local discovery.
    overlap and never replace consent.
 3. Request control asks for mouse and keyboard access during viewing.
    The host can grant, decline or revoke access. Switch to view only
-   releases control without disconnecting.
+   releases control without disconnecting. Once control has been allowed
+   in a session, switching back does not ask again unless the host revokes
+   it or pauses sharing.
 4. Click Stop sharing or Disconnect to end. Ctrl + Alt + F10 also stops
    sharing when shown. F11 toggles full screen.
 
@@ -67,7 +69,10 @@ Both PCs must use this version. Use the icons on the viewer toolbar. On the
 sharing PC use the buttons on the sharing screen.
 
 - Type a message in Chat and press Enter. Each message shows its time.
-  Chat stays in this session.
+  Chat stays in this session. A new message opens the chat window.
+- To hear the other PC, click the speaker. The person there is asked once.
+- The shield beside a saved PC lets it connect to you without asking. It
+  is told when it connects and can trust you back.
 - Send one file or folder at a time. Drop it on the viewer or paste it in
   Files. The other person chooses Accept or Decline. Received items go to
   Downloads\Fawntastiq, and Open folder takes you there.
@@ -85,7 +90,8 @@ sharing PC use the buttons on the sharing screen.
   Windows shortcuts on your PC. Ctrl + Alt + Del and Windows + L always
   act on your own PC.
 - In full screen move to the top edge to bring back the toolbar.
-- After switching routes, re-enable clipboard, audio and extra displays.
+- After switching routes, clipboard and audio resume by themselves.
+  Extra displays have to be allowed again.
   Accepted transfers resume during automatic recovery.
 
 If the sharing PC shows its lock screen or a Windows admin prompt, the
@@ -135,7 +141,15 @@ Settings and everyday use
 
 Open the gear beside Devices for Settings. Choose Cream or Cocoa and save. Minimize the home window to put Fawntastiq in
 the Windows system tray. Click the icon to restore, or right-click for
-Copy ID and Exit. Closing the home window exits the app. The copy
+Copy ID and Exit. Closing the home window also keeps the app in the tray.
+Clear Keep running in the tray when closed in Settings to exit instead.
+Starting the app again brings up its window.
+
+Waking a sleeping PC
+Connect to a PC once. Later, connecting from the same network wakes it if
+wake on network (Wake-on-LAN) is enabled in its firmware (BIOS) and network
+adapter settings. It mostly works over a network cable. If Windows asks for
+a password after waking, the lock screen cannot be shown. The copy
 button beside Your ID also works directly from the home screen.
 
 Incoming requests restore the approval window and play the Windows

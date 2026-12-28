@@ -1,17 +1,15 @@
-Fawntastiq 1.0.1 for Windows x64
+Fawntastiq 1.0.2 for Windows x64
 
 Downloads: Fawntastiq-Setup.msi installs it for your account. Fawntastiq-Portable.exe runs without installing. Source code is there to build it yourself.
 
-- Send files and folders from the chat, with Accept and Decline right in the conversation.
-- The person you share with can click and minimize normally; only Fawntastiq's own buttons stay protected.
-- A new animated fawn that reacts to what is happening. Click it for more, or hide it in Settings.
-- A redesigned viewer toolbar: clearer icons, grouped tools, floating panels and a light/dark button.
-- Smoother edges and motion, and streaming at up to 120 FPS.
-- Simpler approval: choose permissions on the request and change them later from the shield button.
-- Your physical mouse and keyboard take priority over the remote person.
-- Trust or block recent PCs from the device list and Privacy.
-- Update checks work on more networks and show that they are checking.
-- Later rebuilds of 1.0.1 are now offered as updates too.
-- Updates download several times faster on slow routes to GitHub, and the update window is tidier.
+- Trust is now one-way: trust a PC and it can view and control yours without asking. It is told, and can trust you back.
+- Trust set in an earlier version has to be set again.
+- Switch between viewing and controlling without being asked again in the same session.
+- System audio now asks the person sharing, and plays in stereo.
+- A new chat message opens the chat window.
+- Clipboard and sound come back by themselves after a dropped connection.
+- Closing the window keeps the app in the tray. Opening it again brings the window back.
+- Start quietly in the tray when you sign in to Windows.
+- A sleeping PC on the same network can be woken when you connect, if Wake-on-LAN is turned on for it.
 
-Use this version on both PCs. If you downloaded Fawntastiq before this build, install or download it once more; older copies cannot pick this one up by themselves.
+Use this version on both PCs.

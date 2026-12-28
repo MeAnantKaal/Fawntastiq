@@ -26,6 +26,7 @@ sealed class AppOptions
     public bool AutoUpdate { get; set; } = true;
     public string SkipVersion { get; set; } = "";
     public bool Tray { get; set; } = true;
+    public bool CloseToTray { get; set; } = true;
     public bool Chime { get; set; } = true;
     public bool Awake { get; set; } = true;
     public bool Light { get; set; } = true;
@@ -135,6 +136,61 @@ sealed partial class Home
         try { using var icon = Icon.FromHandle(handle); return (Icon)icon.Clone(); }
         finally { DestroyIcon(handle); }
     }
+    protected override void CloseByUser() { if (!HideOnClose()) Close(); }
+    bool HideOnClose()
+    {
+        if (tray == null || !options.CloseToTray || closing || installing) return false;
+        // A request still being answered ends here. A running session carries on in the tray.
+        if (life != null && !established) StopSession();
+        RememberHome();
+        tray.Visible = true; Hide();
+        if (life != null && established)
+            tray.ShowBalloonTip(4000, "Still sharing your screen", "Click the Fawntastiq icon to open it, or stop sharing there.", ToolTipIcon.Info);
+        return true;
+    }
+    // The Run entry, kept behind two calls so tests never touch the real one.
+    internal Func<string?>? ReadStartup;
+    internal Action<string?>? WriteStartup;
+    static string OldStartup => "\"" + Environment.ProcessPath + "\"";
+    static string Startup => OldStartup + " --tray";
+    void UseRegistry()
+    {
+        if (optionsPath == null || ReadStartup != null) return;
+        ReadStartup = () =>
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunPath);
+            return key?.GetValue("DeskPair") as string;
+        };
+        WriteStartup = value =>
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RunPath);
+            if (value != null) key.SetValue("DeskPair", value);
+            else key.DeleteValue("DeskPair", false);
+        };
+    }
+    static bool Denied(Exception e) => e is UnauthorizedAccessException or IOException or System.Security.SecurityException;
+    // Earlier builds opened the window at sign-in. Move their entry to the quiet start.
+    void RefreshStartup()
+    {
+        UseRegistry();
+        try { if (ReadStartup?.Invoke() == OldStartup) WriteStartup!(Startup); }
+        catch (Exception e) when (Denied(e)) { }
+    }
+    // Trust only helps while the app is running, so offer to start it with Windows.
+    void OfferStartup()
+    {
+        UseRegistry();
+        try
+        {
+            if (ReadStartup == null || ReadStartup() == Startup) return;
+            if (FawnPrompt.Show(null, "Trusted PCs can only reach this one while Fawntastiq is running. Start it quietly in the tray when you sign in to Windows? You can change this in Settings.",
+                "Start with Windows?", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) WriteStartup!(Startup);
+        }
+        catch (Exception e) when (Denied(e))
+        {
+            FawnPrompt.Show(null, "Windows could not change startup.", "Start with Windows");
+        }
+    }
     void SetupTray()
     {
         var mark = TrayMark();
@@ -163,7 +219,7 @@ sealed partial class Home
         using var f = new FawnWindow
         {
             Text = "Fawntastiq   /   Settings",
-            ClientSize = new Size(Px(412), Px(450)),
+            ClientSize = new Size(Px(412), Px(486)),
             StartPosition = FormStartPosition.CenterParent,
             BackColor = BG,
             ForeColor = Ink,
@@ -184,16 +240,17 @@ sealed partial class Home
             return box;
         }
         var minimize = Option("Minimize to system tray", options.Tray);
+        var closeToTray = Option("Keep running in the tray when closed", options.CloseToTray);
         var startup = Option("Open Fawntastiq when I sign in", false);
-        string command = "\"" + Environment.ProcessPath + "\"";
         bool enabled = false;
+        UseRegistry();
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(RunPath);
-            enabled = startup.Checked = key?.GetValue("DeskPair") as string == command;
-            startup.Enabled = optionsPath != null;
+            var current = ReadStartup?.Invoke();
+            enabled = startup.Checked = current == Startup || current == OldStartup;
+            startup.Enabled = ReadStartup != null;
         }
-        catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException) { startup.Enabled = false; }
+        catch (Exception e) when (Denied(e)) { startup.Enabled = false; }
         var sound = Option("Play a sound for incoming requests", options.Chime);
         var awake = Option("Keep this PC awake during sessions", options.Awake);
         var auto = Option("Check for updates automatically (Internet)", options.AutoUpdate);
@@ -201,14 +258,14 @@ sealed partial class Home
         local.Enabled = !LocalOnly;
         var mascot = Option("Show the fawn", options.Fawn);
 #if PLAYGROUND
-        local.Enabled = auto.Enabled = minimize.Enabled = startup.Enabled = awake.Enabled = false;
+        local.Enabled = auto.Enabled = minimize.Enabled = closeToTray.Enabled = startup.Enabled = awake.Enabled = false;
 #endif
         using var help = Theme.Tips();
         help.SetToolTip(local, "Turn off to connect over the internet. Turn on for PCs on the same local network.");
         f.Paint += (_, e) =>
         {
             using var rule = new Pen(Surface, Px(1));
-            foreach (int y in new[] { 312, 374 }) e.Graphics.DrawLine(rule, Px(24), Px(y), Px(388), Px(y));
+            foreach (int y in new[] { 348, 410 }) e.Graphics.DrawLine(rule, Px(24), Px(y), Px(388), Px(y));
         };
         var initial = f.Controls.OfType<FawnCheck>().Select(box => (box, box.Checked)).ToArray();
         var check = (KeyButton)ActionButton("Check for updates", () =>
@@ -224,10 +281,10 @@ sealed partial class Home
 #if PLAYGROUND
         check.Enabled = false;
 #endif
-        Add(check, 226, 323, 162, 40);
-        Add(new Label { Text = "Version " + Feed.DisplayVersion, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted }, 24, 323, 198, 40);
+        Add(check, 226, 359, 162, 40);
+        Add(new Label { Text = "Version " + Feed.DisplayVersion, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted }, 24, 359, 198, 40);
         var error = new Label { ForeColor = Apricot, TextAlign = ContentAlignment.MiddleLeft };
-        Add(error, 24, 378, 146, 66);
+        Add(error, 24, 414, 146, 66);
         error.Font = Face(Px(13));
         var save = ActionButton("Save", () =>
         {
@@ -235,24 +292,23 @@ sealed partial class Home
             {
                 try
                 {
-                    using var key = Registry.CurrentUser.CreateSubKey(RunPath);
-                    if (startup.Checked) key.SetValue("DeskPair", command);
-                    else key.DeleteValue("DeskPair", false);
+                    WriteStartup!(startup.Checked ? Startup : null);
                     enabled = startup.Checked;
                 }
-                catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+                catch (Exception e) when (Denied(e))
                 {
                     error.Text = "Windows could not change startup."; return;
                 }
             }
             bool wasAuto = options.AutoUpdate; options.AutoUpdate = auto.Checked; var previous = (options.Tray, options.Awake, options.Chime, options.Fawn);
+            bool wasCloseToTray = options.CloseToTray; options.CloseToTray = closeToTray.Checked;
             options.Tray = minimize.Checked; options.Awake = awake.Checked; options.Chime = sound.Checked; options.Fawn = mascot.Checked;
-            if (!options.Save(optionsPath)) { (options.Tray, options.Awake, options.Chime, options.Fawn) = previous; options.AutoUpdate = wasAuto; error.Text = "Could not save settings on this PC."; return; }
+            if (!options.Save(optionsPath)) { (options.Tray, options.Awake, options.Chime, options.Fawn) = previous; options.AutoUpdate = wasAuto; options.CloseToTray = wasCloseToTray; error.Text = "Could not save settings on this PC."; return; }
             FawnView.Shown = options.Fawn; Invalidate();
             f.DialogResult = DialogResult.OK;
         }, true, 0, 0);
         var cancel = ActionButton("Cancel", () => f.Close(), false, 0, 0);
-        Add(cancel, 176, 390, 100, 44); Add(save, 288, 390, 100, 44); f.AcceptButton = save; f.CancelButton = cancel;
+        Add(cancel, 176, 426, 100, 44); Add(save, 288, 426, 100, 44); f.AcceptButton = save; f.CancelButton = cancel;
         settingsDialog = f;
         try { if (f.ShowDialog(this) == DialogResult.OK)
             {
